@@ -1,0 +1,16 @@
+<div class="grid">
+<div class="gc"><b>Tree RCU</b><br>The default for SMP. A combining tree of <code>rcu_node</code>s: leaf fanout 16, extra levels added at boot. 64 leaves × 16 = 1,024 CPUs in one two-level tree. <code>-&gt;qsmask</code> tracks children still owing a quiescent state; <code>-&gt;expmask</code> is the same for expedited grace periods.</div>
+<div class="gc"><b>Preemptible RCU</b><br>Read sections may be preempted. Readers that were preempted inside a section are queued on the leaf node and hold up the grace period.</div>
+<div class="gc"><b>NOCB (offloaded callbacks)</b><br><code>rcu_nocbs</code> CPUs hand callback processing to kthreads, keeping callback work off the CPU. This is also where lazy batching applies.</div>
+<div class="gc"><b>SRCU</b><br>Sleepable readers, scoped to one <code>srcu_struct</code>. In <code>srcutree.c</code> the structure starts in a small state and transitions to a "big" per-CPU layout under contention (<code>SRCU_SIZE_SMALL → BIG</code>).</div>
+<div class="gc"><b>Tasks RCU</b><br>Waits for tasks to pass voluntary context switches. Lives in <code>tasks.h</code>.</div>
+<div class="gc"><b>Tiny RCU</b><br>For single-CPU non-preemptible builds (<code>tiny.c</code>); <code>synchronize_rcu()</code> there can return at once.</div>
+</div>
+<h3>Per-CPU state</h3>
+<p>Each CPU has an <code>rcu_data</code> with a pointer to its leaf (<code>-&gt;mynode</code>), a bitmask for its slot (<code>-&gt;grpmask</code>), its view of the grace-period number (<code>-&gt;gp_seq</code>, <code>-&gt;gp_seq_needed</code>), and flags (<code>cpu_no_qs</code>, <code>core_needs_qs</code>). Its callbacks live in an <code>rcu_segcblist</code> with four segments, each with its own <code>gp_seq</code>, so CPUs can disagree about what "the current grace period" is.</p>
+<h3>Deviations from the textbook</h3>
+<ul>
+<li>Textbook RCU has one global grace period. Tree RCU runs one at a time but lets each CPU lag and catch up (dyntick-idle CPUs especially).</li>
+<li>Idle CPUs aren't asked anything: they're already in an extended quiescent state.</li>
+<li>The GP kthread is a real thread (<code>rcu_gp_kthread</code>), bound with <code>rcu_bind_gp_kthread()</code>.</li>
+</ul>

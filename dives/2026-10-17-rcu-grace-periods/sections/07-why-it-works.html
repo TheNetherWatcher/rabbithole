@@ -1,0 +1,10 @@
+<p><b>Core insight:</b> in classic RCU a read section can't block. So if a CPU context-switches, goes idle or returns to user mode, it can't be inside a section that began earlier. One cheap, local observation per CPU stands in for tracking each reader.</p>
+<h3>Ablations</h3>
+<ul>
+<li><b>Let readers sleep.</b> A context switch no longer proves anything. That is why SRCU exists, with explicit per-reader accounting.</li>
+<li><b>Replace <code>rcu_assign_pointer()</code> with a plain store.</b> A reader can see the new pointer before the new node's fields. It reads garbage.</li>
+<li><b>Free right after unlinking.</b> Readers that began earlier use freed memory. The toy simulator (§13) shows how many readers that is.</li>
+<li><b>Skip the updater lock.</b> Two updaters can unlink and free the same node.</li>
+<li><b>Drop the combining tree.</b> Correct, but every CPU contends on one mask. It doesn't scale.</li>
+<li><b>Skip the memory-barrier steps in the tree.</b> The source orders <code>rcu_node</code> lock critical sections with <code>smp_mb__after_unlock_lock()</code> so a CPU that sees the grace period end also sees everything that happened before it.</li>
+</ul>

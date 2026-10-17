@@ -1,0 +1,396 @@
+{
+ "meta": {
+  "title": "RCU grace periods: quiescent states, Tree RCU, and call_rcu vs synchronize_rcu",
+  "short": "RCU grace periods",
+  "subject": "Computer science",
+  "domain": "OS/kernels",
+  "topic": "Linux RCU grace periods",
+  "depth": "hard",
+  "date": "2026-10-17"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 8 scrolls",
+  "title": "How Linux frees memory that thousands of lock-free readers might still be using"
+ },
+ "tldr": "RCU lets readers walk shared data with <b>no lock and no atomics</b>. The updater swaps a pointer, then waits one <b>grace period</b>: until every CPU has passed a quiescent state, proving all pre-existing readers are done. Only then is the old copy freed.",
+ "why": "<b>Why it matters:</b> read-mostly kernel structures scale to hundreds of CPUs because readers never write shared memory. Updaters pay with latency and deferred frees.",
+ "stats": [
+  {
+   "v": "0",
+   "l": "atomics or barriers on the read side (classic RCU)"
+  },
+  {
+   "v": "16",
+   "l": "default CPUs per leaf rcu_node"
+  },
+  {
+   "v": "10",
+   "l": "callbacks per batch by default (blimit)"
+  },
+  {
+   "v": "3 ms",
+   "l": "cap on one callback batch"
+  },
+  {
+   "v": "10,000",
+   "l": "queued callbacks before the kernel kicks the grace period (qhimark)"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "group": "Plain English",
+   "tone": "plain",
+   "kicker": "In everyday words",
+   "title": "Tear down the old sign only after every shopper has left the aisle",
+   "visual": "img/plain.svg",
+   "file": "sections/00-plain.html",
+   "brief": "<p>A shop swaps a price sign. Shoppers already reading the old one finish in peace; new shoppers see the new sign. The old sign is thrown out only once everyone who was looking has walked away.</p><p>RCU does that for computer memory, and readers never wait.</p>"
+  },
+  {
+   "id": "ctx",
+   "group": "Context",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "file": "sections/01-context.html",
+   "brief": "<ul><li><b>Read-mostly data</b> shared across many CPUs.</li><li><b>Locks and cache lines</b>: even a read lock bounces a line.</li><li><b>Context switch, idle, user mode</b> as scheduler events.</li></ul>"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "Used all over Linux, touched through six calls",
+   "visual": "img/world.svg",
+   "file": "sections/01b-real-world.html",
+   "brief": "<p>Linux uses RCU in networking, VFS dentry lookups, the process list and module code. You touch <code>rcu_read_lock</code>, <code>rcu_dereference</code>, <code>rcu_assign_pointer</code>, <code>synchronize_rcu</code>, <code>call_rcu</code>, <code>kfree_rcu</code>.</p>"
+  },
+  {
+   "id": "onel",
+   "group": "Technical deep dive",
+   "kicker": "§2 · The one-liner",
+   "title": "“Wait for pre-existing readers” hides five things",
+   "visual": "img/onel.svg",
+   "file": "sections/02-one-liner.html",
+   "brief": "<p>Later readers may outlive the wait. Nobody tracks readers: CPUs report instead. “Done” is per CPU, not global. Freeing is a separate step. And updaters still need their own lock.</p>"
+  },
+  {
+   "id": "problem",
+   "kicker": "§3 · The problem",
+   "title": "A free racing a reader is a use-after-free, and locks cost every reader",
+   "visual": "img/problem.svg",
+   "file": "sections/03-problem.html",
+   "brief": "<p>Readers dominate, so making each one lock hurts. Without a lock, the updater cannot tell when it may free. RCU moves all cost to the updater: <b>readers do no atomics</b>.</p>"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "A grace period is a bus that waits for every old passenger",
+   "visual": "img/model.svg",
+   "file": "sections/04-mental-model.html",
+   "brief": "<p>Readers are passengers boarded before the stop. The bus can’t leave the depot-cleanup until all have got off. Analogy breaks: nobody is ever counted, and later boarders never delay it.</p>"
+  },
+  {
+   "id": "mech",
+   "kicker": "§5 · Mechanism, traced",
+   "title": "One list update, from unlink to free",
+   "visual": "img/mech.svg",
+   "file": "sections/05-mechanism.html",
+   "brief": "<p>Unlink → start a grace period → each CPU hits a quiescent state → the combining tree clears bits up to the root → callbacks move DONE → freed. Interactive step-through inside.</p><p class=\"mini\">Step-through inside.</p>",
+   "guess": "later"
+  },
+  {
+   "id": "math",
+   "kicker": "§6 · The math",
+   "title": "No equations, but one invariant and a wrap-safe counter",
+   "visual": "img/math.svg",
+   "file": "sections/06-math.html",
+   "brief": "<p>The guarantee is an ordering rule: a reader that began before the grace period cannot end after it. Grace-period numbers are a counter whose low 2 bits hold phase, compared with wrap-safe arithmetic.</p>"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "Non-blocking readers make “this CPU switched” prove “no old reader here”",
+   "visual": "img/why.svg",
+   "file": "sections/07-why-it-works.html",
+   "brief": "<p>Pull out any piece and it breaks: readers that can sleep, publication without a release store, a free before the wait, or an updater without its own lock.</p>"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Knobs & alternatives",
+   "title": "Batch size, FQS timing, expedited, lazy, and other reclaim schemes",
+   "visual": "img/knobs.svg",
+   "file": "sections/08-knobs.html",
+   "brief": "<p>Default batch limit <b>10</b> callbacks, 3 ms cap. Expedited grace periods trade CPU for latency. Lazy RCU trades latency for power. Alternatives: reader-writer locks, hazard pointers, epochs, SRCU.</p>",
+   "guess": "blimit"
+  },
+  {
+   "id": "breaks",
+   "kicker": "§9 · Where it breaks",
+   "title": "One stuck CPU blocks every free, and callbacks can flood",
+   "visual": "img/breaks.svg",
+   "file": "sections/09-where-it-breaks.html",
+   "brief": "<p>A CPU that never reaches a quiescent state stalls the grace period for everyone. Callback floods trigger forced quiescent states. Modules must <code>rcu_barrier()</code> before unload.</p>",
+   "guess": "stall"
+  },
+  {
+   "id": "wild",
+   "kicker": "§10 · In the wild",
+   "title": "Tree RCU, preemptible RCU, NOCB, SRCU and Tasks RCU",
+   "visual": "img/wild.svg",
+   "file": "sections/10-in-the-wild.html",
+   "brief": "<p>Linux ships several flavours under one idea: a combining tree for scale, preemptible readers for real-time, offloaded callbacks, SRCU for sleepable readers.</p>"
+  },
+  {
+   "id": "frontier",
+   "group": "Research edge",
+   "kicker": "§11 · Frontier",
+   "title": "Hazard pointers return to the kernel, and lazy RCU saves power",
+   "visual": "img/frontier.svg",
+   "file": "sections/11-frontier.html",
+   "brief": "<p>Lazy RCU batches callbacks for power. A 2026 proposal adds hazard pointers beside RCU. Verified formal proofs and lazy-preempt work show active ground. Some claims here are flagged unverified.</p>"
+  },
+  {
+   "id": "open",
+   "kicker": "§11b · Open problems",
+   "title": "What stays unsolved",
+   "visual": "img/open.svg",
+   "file": "sections/11b-open-problems.html",
+   "brief": "<p>Fast reclamation versus bounded memory when a reader stalls. Callback floods under memory pressure. Making reclamation safe for virtualised CPUs. Proving general-purpose RCU correct on weak memory.</p>"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "From DYNIX/ptx to Tree RCU",
+   "visual": "img/lineage.svg",
+   "file": "sections/12-lineage.html",
+   "brief": "<p>Early read-mostly schemes → Linux RCU (2002) → preemptible RCU → Tree RCU for big machines → lazy and no-CB variants.</p>"
+  },
+  {
+   "id": "hands",
+   "group": "Practice & self-test",
+   "kicker": "§13 · Hands-on",
+   "title": "Simulate a grace period in 30 seconds",
+   "visual": "img/hands.svg",
+   "file": "sections/13-hands-on.html",
+   "brief": "<p><code>python3 rcu_sim.py</code> shows grace-period length tracking the longest old reader, and a use-after-free appearing the moment you free early.</p>"
+  },
+  {
+   "id": "quiz",
+   "builtin": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "brief": "<p>20 questions from mechanism to open research. Reveal, then mark ✓ or ✗.</p>"
+  },
+  {
+   "id": "next",
+   "group": "Further",
+   "kicker": "§15 · Go deeper next",
+   "title": "Three dives that build on this",
+   "visual": "img/next.svg",
+   "file": "sections/15-go-deeper.html",
+   "brief": "<p>Hazard pointers · the Linux memory model and <code>smp_mb__after_unlock_lock()</code> · SRCU and Tasks RCU.</p>"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Docs, code and papers",
+   "visual": "img/sources.svg",
+   "file": "sections/99-sources.html",
+   "brief": "<p>Kernel docs, the kernel source I read at a pinned commit, LWN, plus a list of claims I could not verify.</p>"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "In a non-preemptible Linux kernel, what does rcu_read_lock() cost a reader?",
+   "options": [
+    "One atomic increment",
+    "A full memory barrier",
+    "A spinlock acquire",
+    "Nothing: it generates no code"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>Nothing.</b> In non-preemptible kernels it compiles to no code at all, and in preemptible ones it stays minimal. All the cost moves to whoever updates.</p>"
+  },
+  "later": {
+   "q": "A reader starts one microsecond after the updater unlinks the old node. Does the grace period wait for it?",
+   "options": [
+    "Yes, it waits for all readers",
+    "No, only pre-existing readers",
+    "Only if on the same CPU",
+    "It depends on the lock"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>No.</b> The reader started after the unlink, so it can never reach the old node. Grace periods wait only for readers that already existed.</p>"
+  },
+  "blimit": {
+   "q": "By default, how many ready callbacks does a CPU invoke per batch when its queue is short?",
+   "options": [
+    "1",
+    "10",
+    "100",
+    "All of them"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>10</b> (DEFAULT_RCU_BLIMIT in the source I read). It grows with the backlog and jumps to 10,000 under a flood.</p>"
+  },
+  "stall": {
+   "q": "One CPU spins 30 s in a non-preemptible kernel loop. What does that block?",
+   "options": [
+    "Only that CPU’s tasks",
+    "Only RCU readers",
+    "Every grace period system-wide",
+    "Nothing"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>Every grace period.</b> That CPU owes a quiescent state, so no free queued behind a new grace period can complete anywhere.</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "q": "What exactly does a grace period wait for?",
+   "a": "Every read-side critical section that was already running when the wait began. Sections that start later do not delay it.",
+   "sec": "onel"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How does Tree RCU learn that a CPU is quiescent without asking it?",
+   "a": "The CPU notices its own quiescent state (context switch, idle, user mode) and sets its bit off in its leaf rcu_node’s qsmask. Only the CPU that clears the last bit in a leaf reports upward. Holdouts are found by the GP kthread’s force-quiescent-state scan.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "Name the four segments of the per-CPU callback list in order.",
+   "a": "DONE, WAIT, NEXT_READY, NEXT. call_rcu() appends at NEXT; callbacks in DONE are ready to run.",
+   "sec": "wild"
+  },
+  {
+   "type": "Mechanism",
+   "q": "What does rcu_do_batch() cap, and by how much by default?",
+   "a": "Callbacks per call: blimit defaults to 10, rising with the backlog (pending >> rcu_divisor, divisor 7). When the limit exceeds 100 it also stops after about 3 ms (rcu_resched_ns).",
+   "sec": "knobs"
+  },
+  {
+   "type": "Why",
+   "q": "Why can classic RCU readers not block?",
+   "a": "The proof that a context switch means “no old reader here” depends on readers never being switched out inside a section. If a reader could sleep, a context switch would prove nothing.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why does the update use rcu_assign_pointer() and not a plain store?",
+   "a": "It is a store-release: it orders the initialisation of the new node before the pointer becomes visible. A reader that sees the pointer sees an initialised node.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why a combining tree instead of one global bitmask?",
+   "a": "One mask would be a single contended cache line updated by every CPU each grace period. With leaf fanout 16, only one CPU per leaf ever touches the parent.",
+   "sec": "wild"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What breaks if call_rcu() callbacks ran immediately on enqueue?",
+   "a": "You are back to freeing while old readers may still hold the node: a use-after-free.",
+   "sec": "problem"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if the updater skips its own lock because readers are lock-free?",
+   "a": "Two updaters can both unlink and both free the same node, or lose each other’s update. RCU only coordinates readers with updaters, not updaters with each other.",
+   "sec": "onel"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if the kernel were non-preemptible and single-CPU?",
+   "a": "synchronize_rcu() can be vacuous: with one online CPU and no preemption, the caller running is itself proof no reader is active (the rcu_blocking_is_gp() path in the source).",
+   "sec": "mech"
+  },
+  {
+   "type": "Adversarial",
+   "q": "How could someone stall every grace period in the system?",
+   "a": "Keep one CPU in a read section or a non-preemptible loop with no quiescent state. The grace period cannot finish, deferred frees pile up, and an RCU stall warning appears.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "How can a flood of call_rcu() hurt, and what does the kernel do?",
+   "a": "Callbacks pile up behind slow grace periods and hold memory. When the queue exceeds the last-FQS count by qhimark (10,000) the kernel kicks the grace period and raises blimit to 10,000.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "A module posts call_rcu() callbacks, then unloads. What goes wrong?",
+   "a": "The callback code lives in the unloaded module. Stop posting (cancel timers first), then call rcu_barrier() before unloading. synchronize_rcu() does not wait for queued callbacks.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Connection",
+   "q": "How is a grace period like a barrier, and how is it not?",
+   "a": "It is a global ordering point, which is why the docs call it “smp_mb() on steroids”. But no CPU ever blocks at it except the updater.",
+   "sec": "why"
+  },
+  {
+   "type": "Connection",
+   "q": "How do hazard pointers differ from RCU for reclamation?",
+   "a": "A reader publishes the exact pointer it is using. Reclaimers scan those announcements and free everything else. Memory stays bounded when a reader stalls, but each read costs a store and a barrier.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Connection",
+   "q": "What does SRCU change?",
+   "a": "Readers may sleep, so “context switch” no longer proves quiescence. Readers increment per-CPU counters tied to a given srcu_struct, and the grace period waits for those counters to balance.",
+   "sec": "wild"
+  },
+  {
+   "type": "Open",
+   "q": "Can one scheme give RCU-speed reads and bounded memory under stalled readers?",
+   "a": "Contested. Hybrid proposals exist, but the claims I found were not independently verified.",
+   "sec": "open"
+  },
+  {
+   "type": "Open",
+   "q": "Can lazy callback batching and real-time latency coexist?",
+   "a": "Lazy RCU uses roughly 10 s batching on nocb CPUs and call_rcu_hurry() as an escape. Where the right default sits is workload-dependent.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "What does it take to verify RCU on weak memory?",
+   "a": "A proof that the ordering rule holds on relaxed hardware models. A PLDI 2025 paper reports one in Iris separation logic; I only saw its metadata.",
+   "sec": "open"
+  },
+  {
+   "type": "Open",
+   "q": "Should kfree_rcu() batching move out of the core and into the allocator?",
+   "a": "Active design question; a 2026 RFC series exists but I could not confirm its merge status.",
+   "sec": "frontier"
+  }
+ ],
+ "figures": {
+  "timeline": {
+   "original": true,
+   "file": "img/fig/own-gp-timeline.svg",
+   "caption": "Four CPUs: only readers that began before the unlink hold up the grace period."
+  },
+  "tree": {
+   "original": true,
+   "file": "img/fig/own-tree.svg",
+   "caption": "Eight CPUs, two leaf nodes and a root: quiescent-state reports combine as they climb."
+  },
+  "segcb": {
+   "original": true,
+   "file": "img/fig/own-segcblist.svg",
+   "caption": "One CPU’s callback list, cut into four segments by grace-period progress."
+  },
+  "gpk": {
+   "original": true,
+   "file": "img/fig/own-gp-kthread.svg",
+   "caption": "The grace-period kthread runs one grace period at a time, forever."
+  }
+ }
+}

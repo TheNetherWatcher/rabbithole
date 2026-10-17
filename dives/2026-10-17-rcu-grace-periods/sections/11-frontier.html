@@ -1,0 +1,14 @@
+<p>RCU itself is mature. The active work is at its edges: power, preemption, formal proof, and a competing reclamation scheme. Status of each claim is stated plainly.</p>
+<table>
+<tr><th>Work</th><th>What</th><th>Status</th></tr>
+<tr><td><b>Lazy RCU</b> (Fernandes; mainline commit <code>3cb278e73be5</code>, stable backport posted Feb 2025)</td><td><code>CONFIG_RCU_LAZY</code> batches callbacks on nocb CPUs for ~10 s so idle CPUs can sleep; 5–10% idle-power savings reported in the patch. <code>call_rcu_hurry()</code> escapes it. <code>kfree_rcu_mightsleep()</code> was added when single-argument <code>kfree_rcu()</code> was removed.</td><td>Verified in patch and source</td></tr>
+<tr><td><b>Hazard pointers for the kernel</b> (Desnoyers, McKenney; <a href="https://lwn.net/Articles/1084015/" target="_blank" rel="noopener">LWN 1084015</a>, 2026)</td><td>A proposal to add hazard pointers beside RCU for cases where a stalled reader must not block all frees.</td><td>Seen on LWN; proposal, not merged as far as I know</td></tr>
+<tr><td><b>Lazy preemption prep</b> (Boqun Feng; <a href="https://lwn.net/Articles/1011770/" target="_blank" rel="noopener">LWN 1011770</a>, for 6.15)</td><td>RCU changes preparing for lazy-preempt scheduling.</td><td>Verified on LWN</td></tr>
+<tr><td><b>vCPU preemption and asymmetric barriers</b> (<a href="https://lwn.net/Articles/988638/" target="_blank" rel="noopener">LWN 988638</a>)</td><td>When a virtual CPU is preempted by the hypervisor, schemes that rely on a cheap reader and an expensive reclaimer can misjudge who has run.</td><td>Discussion, seen on LWN</td></tr>
+<tr><td><b>PLDI 2025</b>, "Verifying General-Purpose RCU for Reclamation in Relaxed Memory Separation Logic" (DOI 10.1145/3729246)</td><td>A mechanised proof in Iris.</td><td><span class="mini">Metadata only; I couldn't read the paper</span></td></tr>
+<tr><td><b>HP-BRCU, EpochPOP</b></td><td>Hybrids of hazard pointers and epoch schemes, claimed to bound memory while keeping reads cheap.</td><td><span class="mini">Authors' claims; unverified</span></td></tr>
+<tr><td><b>kvfree_rcu rework RFCs</b> (2026)</td><td>Proposals to restructure free batching.</td><td><span class="mini">Merge status unknown</span></td></tr>
+</table>
+<div class="callout flag"><b>Caveat:</b> the research agent also returned several CVE identifiers for RCU-adjacent bugs. I couldn't confirm any of them, so none are cited.</div>
+<h3>The thread running through it</h3>
+<p>Epoch-style and RCU reclamation are fast but a single stalled reader blocks every free. Hazard pointers bound memory but cost the reader a store and a barrier per pointer. Most of the new proposals try to sit between those two points.</p>

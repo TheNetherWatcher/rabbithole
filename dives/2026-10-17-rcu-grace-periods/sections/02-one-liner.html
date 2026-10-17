@@ -1,0 +1,9 @@
+<p>The one-liner: <b>"RCU waits for all existing readers to finish before freeing."</b></p>
+<p>What that sentence hides:</p>
+<ol>
+<li><b>Later readers don't count.</b> The guarantee covers sections that began before the wait. A reader starting afterwards may run past the end of the grace period. It can't see the old node, so that's fine.</li>
+<li><b>Nobody tracks readers.</b> There is no reader registry. The kernel infers "no old readers" from CPUs reporting quiescent states. That works because classic read sections can't block.</li>
+<li><b>"Done" is a per-CPU conclusion, merged by a tree.</b> Tree RCU combines per-CPU reports through <code>rcu_node</code> structures so thousands of CPUs don't hit one counter.</li>
+<li><b>Waiting and freeing are separate.</b> <code>synchronize_rcu()</code> blocks you. <code>call_rcu()</code> queues a callback that a later batch runs. A callback doesn't run the instant the grace period ends.</li>
+<li><b>Updaters still need a lock.</b> RCU coordinates readers with updaters. Two updaters racing each other need their own mutual exclusion.</li>
+</ol>

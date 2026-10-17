@@ -1,0 +1,21 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{margin:0 0 12px}
+.cv-row b{color:var(--ink)}
+.cv-bar{display:flex;gap:3px;margin:6px 0 4px;height:22px}
+.cv-bar i{display:block;border-radius:3px;background:var(--c);flex:var(--w)}
+.cv-bar i.z{background:var(--code);border:1px dashed var(--line)}
+.js .cv-bar i{transform:scaleX(0);transform-origin:left;animation:cv-in .5s var(--ease) forwards;animation-delay:var(--d,0s)}
+@keyframes cv-in{to{transform:none}}
+</style>
+<p class="cold-line">Linux can run on machines with hundreds or thousands of CPUs.</p>
+<p class="cold-line sm">They all read the same shared tables: routes, files, processes. If every read took a lock, the CPUs would spend their lives queueing. One trick lets the readers skip the queue entirely, and it hinges on a single question: <em>when is it safe to throw the old copy away?</em></p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>Reader, classic RCU: no code.</b> Nothing to wait for.
+    <div class="cv-bar"><i class="z" style="--w:1"></i></div></div>
+  <div class="cv-row"><b>Updater: milliseconds.</b> It waits one grace period, then frees.
+    <div class="cv-bar"><i style="--c:var(--accent);--w:9;--d:.3s"></i><i style="--c:var(--ok);--w:1;--d:.9s"></i></div></div>
+</div>

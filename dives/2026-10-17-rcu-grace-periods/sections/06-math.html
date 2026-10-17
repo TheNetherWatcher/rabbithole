@@ -1,0 +1,15 @@
+<p>There's little algebra here. Two ideas carry the weight.</p>
+<h3>The guarantee as an ordering rule</h3>
+<div class="eq">For any read-side critical section <i>R</i> and any grace period <i>G</i>:<br>
+&nbsp;&nbsp;either <i>R</i> ends before <i>G</i> ends,<br>
+&nbsp;&nbsp;or <i>R</i> begins after <i>G</i> begins.<br>
+<small>→ in plain terms: a reader and a grace period can't straddle each other. If a reader started before the wait began, it has finished by the time the wait returns. (That's the kernel docs' formulation of the RCU guarantee, in my words.)</small></div>
+<p>The updater uses it like this: unlink the node, run <i>G</i>, free. Any reader that could have seen the node began before the unlink, and therefore before <i>G</i> began, so it ends before <i>G</i> ends.</p>
+<h3>Grace-period numbers that survive wraparound</h3>
+<p>Each <code>rcu_node</code> and <code>rcu_data</code> carries a <code>gp_seq</code>. Its low 2 bits hold the phase (idle, or a grace period in progress), the rest is a counter. The docs note that if the low 2 bits are zero, RCU believes that CPU idle. CPUs in dyntick-idle can lag arbitrarily behind and catch up when they wake. Comparing two such counters needs wrap-safe arithmetic, not plain <code>&lt;</code>.</p>
+<div class="eq">ULONG_CMP_LT(a, b) &nbsp;≡&nbsp; (ULONG_MAX / 2) &lt; (a − b)<br>
+<small>→ in plain terms: subtract in unsigned arithmetic and ask whether the result is in the "negative half" of the number line. It stays correct after the counter wraps, as long as the two values are less than half the range apart. (The kernel macro I recall; I didn't re-open its definition this run.)</small></div>
+<h3>Callback pacing</h3>
+<p>From <code>rcu_do_batch()</code> in the source:</p>
+<div class="eq">bl = max(blimit, pending &gt;&gt; rcu_divisor)<br>
+<small>→ in plain terms: invoke at least <code>blimit</code> (default 10) callbacks per batch, but if the DONE queue is long, run <code>pending / 2<sup>7</sup></code> (the default divisor is 7), i.e. about 0.8% of the backlog. Backlog grows, batch grows.</small></div>

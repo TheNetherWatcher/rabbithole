@@ -1,0 +1,37 @@
+<h3>What it is</h3>
+<p>RCU is a synchronisation mechanism for read-mostly data. Readers mark their section with <code>rcu_read_lock()</code> / <code>rcu_read_unlock()</code> and fetch pointers with <code>rcu_dereference()</code>. An updater publishes a new version with <code>rcu_assign_pointer()</code>, then defers freeing the old one until a <b>grace period</b> has elapsed: every read-side section that began before the wait has finished. In a non-preemptible kernel the read-side markers generate no code, and in a preemptible one they stay minimal, with no atomic read-modify-write and no barriers (<a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">kernel docs</a>).</p>
+<h3>Why it exists</h3>
+<p>Reader-writer locks make every reader write a shared lock word, so on many CPUs the "read" path becomes a cache-line fight. RCU moves that cost onto the rare updater. The price: updaters can't free immediately and must either sleep (<code>synchronize_rcu()</code>) or hand off a callback.</p>
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Linux kernel</b><br>The primary home. The tree lives in <code>kernel/rcu/</code>; docs in <code>Documentation/RCU</code>.</div>
+<div class="gc"><b>Linux list API</b><br><code>list_add_rcu()</code>, <code>list_for_each_entry_rcu()</code> for RCU-protected lists.</div>
+<div class="gc"><b>Linux free path</b><br><code>kfree_rcu()</code> is the common way to free an RCU-protected object.</div>
+<div class="gc"><b>Preempt-RT kernels</b><br>Preemptible RCU with priority boosting for preempted readers.</div>
+</div>
+<div class="callout flag"><b>Not re-verified this run:</b> that RCU backs particular subsystems (VFS path walk, routing tables, the task list) and userspace ports such as liburcu. They are well known, but I did not fetch a source for them here. The first four boxes above come from the kernel docs and source I read.</div>
+<h3>How it's used</h3>
+<pre><code>struct foo { int a; struct rcu_head rcu; };
+struct foo __rcu *gp;
+
+/* reader */
+rcu_read_lock();
+p = rcu_dereference(gp);
+if (p) use(p-&gt;a);
+rcu_read_unlock();          /* p must not be used after this */
+
+/* updater (holds its own lock) */
+new = kmalloc(sizeof(*new), GFP_KERNEL);
+new-&gt;a = 42;
+old = rcu_dereference_protected(gp, lockdep_is_held(&amp;my_lock));
+rcu_assign_pointer(gp, new);     /* store-release */
+synchronize_rcu();               /* sleeps one grace period */
+kfree(old);
+/* or, without sleeping: kfree_rcu(old, rcu); */</code></pre>
+<h3>When to use it, when not</h3>
+<div class="two">
+<div class="use"><b>Use</b><ul><li>Reads vastly outnumber writes.</li><li>Readers can tolerate seeing a slightly old version.</li><li>Readers must not block in the classic flavour.</li></ul></div>
+<div class="skip"><b>Skip</b><ul><li>Writes are frequent; the grace-period cost dominates.</li><li>Readers must always see the latest value.</li><li>Memory is tight and a stalled reader could block frees.</li></ul></div>
+</div>
+<h3>Who should care</h3>
+<p>Kernel and driver authors, anyone debugging an "rcu_sched detected stall" message, and storage or networking engineers whose workloads hit RCU callback floods.</p>

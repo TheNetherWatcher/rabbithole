@@ -1,0 +1,1311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="RCU lets readers walk shared data with no lock and no atomics. The updater swaps a pointer, then waits one grace period: until every CPU has passed a quiescent state, proving all pre-existing readers are done. Only then is the old copy freed.">
+<title>RCU grace periods · Rabbithole</title>
+<style>
+/* rabbithole dive template — shared by every dive page and the hub. Edit here, rebuild dives. */
+:root{
+  --bg:#fbfaf7;--bg2:#f4f1ea;--panel:#fff;--ink:#1c1b19;--mute:#6a665e;--line:#e4e0d6;
+  --accent:#b4411f;--accent2:#1f6f8b;--ok:#2f7d4f;--warn:#a96a00;--bad:#b3261e;
+  --code:#f3f0e8;--hl:#fff1c7;--plain:#eef6ee;--plainline:#bcd9bf;
+  --shadow:0 1px 2px rgba(40,30,10,.06),0 4px 14px rgba(40,30,10,.06);
+  --shadow-lift:0 2px 4px rgba(40,30,10,.08),0 12px 32px rgba(40,30,10,.12);
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,"Bitstream Charter","Source Serif Pro","Book Antiqua",Georgia,serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#14130f;--bg2:#1a1914;--panel:#1e1d18;--ink:#ece8dd;--mute:#a09a8b;--line:#34312a;
+  --accent:#ff8a5c;--accent2:#6cc4e0;--ok:#6fd08f;--warn:#e6b04d;--bad:#ff8077;
+  --code:#25231d;--hl:#4a3d12;--plain:#1b2a1d;--plainline:#35553a;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+  --shadow-lift:0 2px 4px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.4);
+  color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#14130f;--bg2:#1a1914;--panel:#1e1d18;--ink:#ece8dd;--mute:#a09a8b;--line:#34312a;
+  --accent:#ff8a5c;--accent2:#6cc4e0;--ok:#6fd08f;--warn:#e6b04d;--bad:#ff8077;
+  --code:#25231d;--hl:#4a3d12;--plain:#1b2a1d;--plainline:#35553a;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+  --shadow-lift:0 2px 4px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.4);
+  color-scheme:dark;}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+a{color:var(--accent2)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:880px;margin:0 auto;padding:0 16px}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:8px 16px;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:1px solid transparent;transition:border-color .3s}
+.topbar.scrolled{border-bottom-color:var(--line)}
+.tb-home{font-size:14px;color:var(--mute);text-decoration:none;white-space:nowrap}
+.tb-home:hover{color:var(--ink)}
+.tb-title{flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s var(--ease)}
+.topbar.scrolled .tb-title{opacity:1;transform:none}
+.tb-actions{display:flex;align-items:center;gap:8px}
+.tb-btn{font:inherit;font-size:13px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.tb-btn:hover{border-color:var(--accent)}
+.tb-btn[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ring{position:relative;width:34px;height:34px;flex:none}
+.ring svg{width:34px;height:34px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:3}
+.ring .r-bg{stroke:var(--line)}
+.ring .r-fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .5s var(--ease)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:9px;font-weight:700}
+@media(max-width:560px){.tb-home span{display:none}.tb-btn .lbl{display:none}}
+
+/* ---------- hero ---------- */
+.hero{position:relative;overflow:hidden;padding:0 0 8px}
+.hero-art{position:relative;height:clamp(180px,30vw,320px);overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 0%,var(--bg2),var(--bg));border-bottom:1px solid var(--line)}
+.hero-art>svg{position:absolute;inset:0;width:100%;height:100%}
+.hero-art::after{content:"";position:absolute;inset:auto 0 0 0;height:40%;background:linear-gradient(transparent,var(--bg))}
+.hero-art .layer{will-change:transform}
+.ascii-hero{position:absolute;inset:0;margin:0;display:grid;place-items:center;font:clamp(9px,1.4vw,14px)/1.15 var(--mono);color:var(--accent);white-space:pre;opacity:.9}
+.hero-text{position:relative;margin-top:-48px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--mute);background:var(--panel)}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(30px,5.6vw,50px);line-height:1.08;letter-spacing:-.01em;margin:.1em 0 .4em;text-wrap:balance}
+.tldr{font-family:var(--serif);font-size:20px;line-height:1.55;margin:0 0 10px}
+.why{color:var(--mute);margin:0 0 16px}
+.tldr b,.why b{color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:16px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow)}
+.stat .v{font-size:24px;font-weight:750;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.stat .l{font-size:12px;color:var(--mute);line-height:1.35}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute);margin:8px 0 0}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel)}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mute)}
+.badge[data-s="started"]::before{background:var(--accent2)}
+.badge[data-s="skimmed"]::before{background:var(--warn)}
+.badge[data-s="understood"]::before{background:var(--ok)}
+
+/* ---------- groups + cards ---------- */
+main.wrap{padding-bottom:96px}
+.group{margin:40px 0 12px;display:flex;align-items:center;gap:12px;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.group::after{content:"";flex:1;height:1px;background:var(--line)}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;margin:14px 0;box-shadow:var(--shadow);
+  transition:box-shadow .3s var(--ease),transform .3s var(--ease),border-color .3s;scroll-margin-top:64px}
+@media(hover:hover){.card:not(.open):hover{box-shadow:var(--shadow-lift);transform:translateY(-2px)}}
+.card.open{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.card.plain{background:var(--plain);border-color:var(--plainline)}
+.card-head{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding:16px 18px}
+@media(max-width:620px){.card-head{grid-template-columns:minmax(0,1fr);gap:8px}.card-vis{max-width:200px}}
+.card-vis{align-self:start;aspect-ratio:16/10;border-radius:10px;background:var(--bg2);border:1px solid var(--line);overflow:hidden;
+  transition:transform .4s var(--ease),opacity .4s}
+.card.plain .card-vis{background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.card-vis svg{width:100%;height:100%;display:block}
+.card.open .card-vis{transform:scale(.92);opacity:.75}
+.kicker{font-size:11.5px;color:var(--accent);font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.card h2{font-family:var(--serif);font-size:23px;font-weight:700;line-height:1.22;margin:2px 0 6px;text-wrap:balance}
+.brief{font-family:var(--serif);font-size:17px;line-height:1.6}
+.brief p{margin:0 0 6px}
+.brief ul{margin:4px 0 6px;padding-left:18px}
+.brief li{margin:2px 0}
+.card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:10px}
+.deeper{font:inherit;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:99px;
+  border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer;transition:background .2s,color .2s}
+.deeper:hover{background:var(--accent);color:var(--bg)}
+.deeper .chev{display:inline-block;transition:transform .35s var(--ease)}
+.card.open .deeper .chev{transform:rotate(90deg)}
+.deeper small{font-weight:500;opacity:.75}
+.got{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);cursor:pointer;user-select:none}
+.got input{position:absolute;opacity:0;width:1px;height:1px}
+.got .box{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--line);background:var(--panel);display:grid;place-items:center;transition:background .2s,border-color .2s}
+.got .box svg{width:14px;height:14px}
+.got .box path{fill:none;stroke:var(--bg);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:20;stroke-dashoffset:20;transition:stroke-dashoffset .3s var(--ease) .05s}
+.got input:checked+.box{background:var(--ok);border-color:var(--ok)}
+.got input:checked+.box path{stroke-dashoffset:0}
+.got input:checked~span{color:var(--ok);font-weight:600}
+.got input:focus-visible+.box{outline:2px solid var(--accent);outline-offset:2px}
+
+.deep{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s var(--ease)}
+.card.open .deep{grid-template-rows:1fr}
+.deep-inner{overflow:hidden;min-height:0}
+.deep-content{padding:4px 22px 8px;border-top:1px dashed var(--line);margin:0 18px;opacity:0;transform:translateY(-6px);transition:opacity .35s .1s,transform .45s var(--ease) .05s}
+.card.open .deep-content{opacity:1;transform:none}
+.deep-foot{display:flex;justify-content:flex-end;padding:0 18px 14px}
+.collapse{font:inherit;font-size:13px;color:var(--mute);background:none;border:0;cursor:pointer;padding:4px 6px}
+.collapse:hover{color:var(--ink)}
+
+/* side dot nav */
+.dots{position:fixed;right:18px;top:50%;transform:translateY(-50%);display:none;flex-direction:column;gap:9px;z-index:15}
+@media(min-width:1120px){.dots{display:flex}}
+.dots a{position:relative;display:block;width:10px;height:10px;border-radius:50%;border:1.5px solid var(--mute);opacity:.55;transition:transform .2s,opacity .2s,background .2s}
+.dots a.got{background:var(--ok);border-color:var(--ok)}
+.dots a.on{opacity:1;transform:scale(1.35);border-color:var(--accent)}
+.dots a span{position:absolute;right:18px;top:50%;transform:translateY(-50%);white-space:nowrap;font-size:12px;background:var(--ink);color:var(--bg);padding:2px 8px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .15s}
+.dots a:hover span,.dots a:focus-visible span{opacity:1}
+
+/* scroll reveal (only when JS runs) */
+.js .rv{opacity:0;transform:translateY(10px);transition:opacity .5s var(--ease),transform .6s var(--ease);transition-delay:calc(var(--i,0)*40ms)}
+.js .rv.in{opacity:1;transform:none}
+
+/* hero intro */
+.js .hero-art .layer{animation:rh-in 1s var(--ease) both;animation-delay:calc(var(--i,0)*140ms)}
+@keyframes rh-in{from{opacity:0;transform:translateY(14px)}}
+
+/* ---------- quiz ---------- */
+.qgroup{margin:18px 0 6px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.q{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:8px 0;background:var(--bg)}
+.q .qq{font-weight:600}
+.q .qa{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s var(--ease)}
+.q.show .qa{grid-template-rows:1fr}
+.q .qa>div{overflow:hidden}
+.q .qa p{margin:8px 0 4px}
+.q .qrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.q .qrow .sec{margin-left:auto;font-size:12px}
+.q[data-r="y"]{border-left:4px solid var(--ok)}
+.q[data-r="n"]{border-left:4px solid var(--bad)}
+.qbtn{font:inherit;font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.qbtn:hover{border-color:var(--accent)}
+.qbtn[aria-pressed="true"].y{background:var(--ok);border-color:var(--ok);color:var(--bg)}
+.qbtn[aria-pressed="true"].n{background:var(--bad);border-color:var(--bad);color:var(--bg)}
+.score{font-weight:700;color:var(--accent)}
+
+/* ---------- content kit (use inside sections/*.html) ---------- */
+.deep-content{font-family:var(--serif);font-size:17.5px;line-height:1.7}
+.deep-content h3{font-family:var(--serif);font-size:21px;margin:1.5em 0 .3em}
+.deep-content h4{font-size:15px;margin:1.2em 0 .2em}
+.deep-content p,.deep-content li{max-width:66ch}
+.deep-content .widget,.deep-content .callout,.deep-content table,.deep-content .gc,.deep-content .two>div,.deep-content figcaption,.deep-content details,.deep-content .q,.stepbar,.ctl{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.6}
+.dropcap::first-letter{float:left;font-family:var(--serif);font-weight:700;font-size:3.3em;line-height:.85;margin:.06em .1em 0 0;color:var(--accent)}
+.pull{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:22px 0;padding:14px 0;border-top:2px solid var(--ink);border-bottom:1px solid var(--line)}
+.pull b{font-family:var(--serif);font-size:clamp(44px,8vw,68px);line-height:1;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.pull span{flex:1 1 220px;font-family:var(--serif);font-size:19px;line-height:1.4}
+code,pre{font-family:var(--mono);font-size:13.5px}
+code{background:var(--code);padding:1px 5px;border-radius:5px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;position:relative;line-height:1.5}
+pre code{background:none;padding:0}
+.copy{position:absolute;top:6px;right:6px;font-size:12px;padding:2px 8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;cursor:pointer;opacity:0;transition:opacity .2s}
+pre:hover .copy,.copy:focus-visible{opacity:1}
+@media(hover:none){.copy{opacity:1}}
+blockquote{margin:12px 0;padding:8px 16px;border-left:4px solid var(--accent);background:var(--bg2);border-radius:0 10px 10px 0;font-style:italic}
+.eq{background:var(--bg);border:1px solid var(--line);border-left:4px solid var(--accent2);border-radius:8px;padding:10px 14px;margin:10px 0;font-family:"Cambria Math","STIX Two Math",Georgia,serif;font-size:17px;overflow-x:auto}
+.eq small{display:block;font-family:system-ui,sans-serif;font-size:14px;color:var(--mute);margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin:12px 0}
+.gc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px}
+.gc b{display:block;color:var(--accent2)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+@media(max-width:680px){.two{grid-template-columns:1fr}}
+.two>div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:15px}
+.two .use{border-top:4px solid var(--ok)}.two .skip{border-top:4px solid var(--bad)}
+.callout{border-radius:10px;padding:10px 14px;margin:12px 0;border:1px solid var(--line);background:var(--bg);font-size:15px}
+.callout.mis{border-left:5px solid var(--warn)}.callout.gotcha{border-left:5px solid var(--bad)}.callout.flag{border-left:5px solid var(--mute)}.callout.tip{border-left:5px solid var(--ok)}
+table{border-collapse:collapse;width:100%;font-size:14px;display:block;overflow-x:auto;margin:10px 0}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:var(--code)}
+details{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+button.btn{font:inherit;font-size:14px;padding:5px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.btn:hover{border-color:var(--accent)}
+button.btn:disabled{opacity:.4;cursor:default}
+button.btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.widget{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+.widget svg{width:100%;height:auto;display:block}
+.stepbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.stepbar .info{flex:1 1 220px;font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:14px}
+.ctl input[type=range]{flex:1 1 200px;accent-color:var(--accent)}
+.bar{height:16px;border-radius:8px;background:var(--code);overflow:hidden;border:1px solid var(--line)}
+.bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s var(--ease)}
+.mini{font-size:13px;color:var(--mute)}
+.deep-content,.brief{overflow-wrap:anywhere}
+
+/* ---------- reference figures (from papers/docs, cited) ---------- */
+.fig{margin:18px 0}
+.fig-zoom{display:block;width:100%;padding:10px;margin:0;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:zoom-in;
+  transition:box-shadow .25s var(--ease),transform .25s var(--ease)}
+.fig-zoom:hover{box-shadow:var(--shadow-lift);transform:translateY(-1px)}
+.fig-zoom img{display:block;width:100%;height:auto;max-height:520px;object-fit:contain}
+:root[data-theme="dark"] .fig-zoom img{filter:brightness(.93)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .fig-zoom img{filter:brightness(.93)}}
+.fig-svg{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.fig-svg svg{display:block;width:100%;min-width:560px;height:auto}
+.fig figcaption{font-size:13.5px;color:var(--mute);margin-top:8px;line-height:1.5}
+.fig figcaption b{color:var(--ink)}
+.fig-cite{display:block;font-size:12px;margin-top:2px}
+.fig-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:620px){.fig-pair{grid-template-columns:1fr}}
+.credits{font-size:13.5px}
+.lightbox{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;
+  background:rgba(10,9,7,.86);opacity:0;pointer-events:none;transition:opacity .25s}
+.lightbox.on{opacity:1;pointer-events:auto}
+.lightbox img{max-width:min(1400px,100%);max-height:80vh;background:#fff;border-radius:10px;padding:12px;transform:scale(.96);transition:transform .3s var(--ease)}
+.lightbox.on img{transform:none}
+.lightbox p{max-width:900px;color:#ddd;font-size:14px;margin:0;text-align:center}
+.lightbox p a{color:#9fd3e6}
+.lightbox button{position:absolute;top:14px;right:16px;font:inherit;font-size:14px;padding:4px 12px;border-radius:99px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+
+/* ---------- SVG palette helpers (hero, card visuals, diagrams) ---------- */
+.f-bg{fill:var(--bg)}.f-bg2{fill:var(--bg2)}.f-panel{fill:var(--panel)}.f-code{fill:var(--code)}.f-line{fill:var(--line)}
+.f-ink{fill:var(--ink)}.f-mute{fill:var(--mute)}.f-acc{fill:var(--accent)}.f-acc2{fill:var(--accent2)}
+.f-ok{fill:var(--ok)}.f-warn{fill:var(--warn)}.f-bad{fill:var(--bad)}.f-hl{fill:var(--hl)}.f-none{fill:none}
+.s-ink{stroke:var(--ink)}.s-mute{stroke:var(--mute)}.s-line{stroke:var(--line)}.s-acc{stroke:var(--accent)}.s-acc2{stroke:var(--accent2)}
+.s-ok{stroke:var(--ok)}.s-warn{stroke:var(--warn)}.s-bad{stroke:var(--bad)}
+.t-ink{fill:var(--ink);font:600 11px var(--mono)}.t-mute{fill:var(--mute);font:10px system-ui,sans-serif}
+/* motion helpers: .draw (stroke draws in when visible), .flow (dashes travel), .pulse, .float, .blink */
+.js .draw{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset 1.1s var(--ease);transition-delay:calc(var(--d,0)*120ms)}
+.js .in-view .draw{stroke-dashoffset:0}
+.flow{stroke-dasharray:4 6;animation:rh-flow 1.6s linear infinite}
+@keyframes rh-flow{to{stroke-dashoffset:-20}}
+.pulse{transform-box:fill-box;transform-origin:center;animation:rh-pulse 2.6s var(--ease) infinite}
+@keyframes rh-pulse{50%{transform:scale(1.08);opacity:.75}}
+.float{transform-box:fill-box;animation:rh-float 6s ease-in-out infinite}
+@keyframes rh-float{50%{transform:translateY(-4px)}}
+.blink{animation:rh-blink 1.4s steps(1) infinite}
+@keyframes rh-blink{50%{opacity:0}}
+.card:not(.in-view) .flow,.card:not(.in-view) .pulse{animation-play-state:paused}
+
+/* ---------- cold open: the first screen is a hook, not a title ---------- */
+.cold{position:relative;min-height:calc(100vh - 50px);min-height:calc(100svh - 50px);display:flex;align-items:center;padding:40px 0 72px;overflow:hidden;
+  background:radial-gradient(90% 70% at 50% 35%,var(--bg2),var(--bg))}
+.cold::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--line) 1px,transparent 1.2px);background-size:22px 22px;opacity:.6;
+  -webkit-mask-image:radial-gradient(70% 60% at 50% 40%,#000,transparent);mask-image:radial-gradient(70% 60% at 50% 40%,#000,transparent)}
+.cold-inner{position:relative;width:100%;max-width:820px;margin:0 auto;padding:0 16px}
+.cold-line{font-family:var(--serif);font-size:clamp(26px,5vw,46px);line-height:1.18;letter-spacing:-.01em;margin:0 0 .45em;text-wrap:balance}
+.cold-line.sm{font-size:clamp(19px,2.8vw,25px);line-height:1.45;color:var(--mute)}
+.cold-line em{font-style:normal;color:var(--accent)}
+.js .cold-line{opacity:0;transform:translateY(12px);animation:rh-up .9s var(--ease) forwards;animation-delay:calc(.2s + var(--i,0)*.75s)}
+@keyframes rh-up{to{opacity:1;transform:none}}
+.js .cold .guess{opacity:0;animation:rh-fade .8s var(--ease) forwards;animation-delay:calc(.3s + var(--i,0)*.75s)}
+@keyframes rh-fade{to{opacity:1}}
+.cold .guess{background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-size:16px}
+.cold-cue{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);font-size:13px;color:var(--mute);text-decoration:none;white-space:nowrap;letter-spacing:.04em}
+.cold-cue span{display:inline-block;animation:rh-float 2s ease-in-out infinite}
+.cold-cue:hover{color:var(--ink)}
+
+/* ---------- guess-first: commit to a prediction, then see the truth ---------- */
+.guess{margin:12px 0 14px;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--accent2);border-radius:12px;background:var(--bg);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.55}
+.g-q{margin:0 0 10px;font-weight:600}
+.g-tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent2);margin-right:6px}
+.g-opts{display:flex;flex-wrap:wrap;gap:8px}
+.g-opt{font:inherit;font-size:14px;padding:6px 14px;border-radius:99px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;transition:border-color .2s,background .2s,transform .15s}
+.g-opt:hover:not(:disabled){border-color:var(--accent2);transform:translateY(-1px)}
+.g-opt:disabled{cursor:default}
+.g-opt.pick{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--panel))}
+.g-opt.right{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 18%,var(--panel));font-weight:700}
+.guess.done .g-opt:not(.pick):not(.right){opacity:.45}
+.g-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.g-ctl input{flex:1 1 200px;accent-color:var(--accent2);min-width:0}
+.g-ctl output{min-width:4.5ch;font:700 20px var(--serif);font-variant-numeric:tabular-nums;color:var(--accent2)}
+.g-lock{font:inherit;font-size:14px;font-weight:600;padding:6px 16px;border-radius:99px;border:0;background:var(--accent2);color:var(--bg);cursor:pointer}
+.g-lock:hover{filter:brightness(1.08)}
+.guess.done .g-ctl input,.guess.done .g-lock{display:none}
+.g-scale{position:relative;height:0;margin:0;opacity:0;transition:height .4s var(--ease),opacity .4s,margin .4s}
+.guess.done .g-scale{height:34px;margin:10px 0 2px;opacity:1}
+.g-scale::before{content:"";position:absolute;left:0;right:0;top:6px;height:8px;border-radius:4px;background:var(--code);border:1px solid var(--line)}
+.g-band{position:absolute;top:4px;height:12px;border-radius:6px;background:var(--ok);min-width:6px;transform-origin:left;transform:scaleX(0);transition:transform .7s var(--ease) .15s}
+.guess.done .g-band{transform:none}
+.g-you{position:absolute;top:0;width:4px;height:20px;margin-left:-2px;border-radius:2px;background:var(--accent2)}
+.g-you::after{content:"you";position:absolute;top:19px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--accent2);font-weight:700}
+.g-scale span{position:absolute;top:19px;font-size:11px;color:var(--mute)}
+.g-scale span:last-of-type{right:0}
+.g-reveal{display:grid;grid-template-rows:1fr;transition:grid-template-rows .5s var(--ease)}
+.js .guess:not(.done) .g-reveal{grid-template-rows:0fr}
+.g-reveal>div{overflow:hidden;min-height:0}
+.g-reveal p{margin:8px 0 2px}
+.g-verdict{font-weight:700}
+.g-verdict.ok{color:var(--ok)}.g-verdict.no{color:var(--bad)}
+.js .card.gated .brief{filter:blur(6px);opacity:.55;user-select:none;pointer-events:none;transition:filter .5s,opacity .5s}
+.card .brief{transition:filter .5s,opacity .5s}
+.g-skip{display:none}
+.js .card.gated .g-skip{display:block;margin:-6px 0 6px}
+.g-skip{font:inherit;font-size:13px;color:var(--mute);background:none;border:0;padding:2px 0;cursor:pointer;text-decoration:underline}
+
+/* ---------- story: sticky diagram that changes as you scroll ---------- */
+.story{padding:28px 0 8px;border-top:1px solid var(--line);margin-top:20px}
+.story-head h2{font-family:var(--serif);font-size:clamp(26px,4.4vw,38px);line-height:1.15;margin:4px 0 0;text-wrap:balance}
+.scrolly{position:relative;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;max-width:1120px;margin:0 auto;padding:0 16px}
+.scrolly-fig{grid-column:2;grid-row:1;position:sticky;top:64px;height:calc(100vh - 80px);display:flex;align-items:center;justify-content:center}
+.scrolly-fig svg{width:100%;height:auto;max-height:100%;display:block}
+.scrolly-steps{grid-column:1;grid-row:1;padding:28vh 0 46vh;position:relative;z-index:3}
+.step{margin:0 0 62vh;padding:16px 18px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);
+  font-family:var(--serif);font-size:18px;line-height:1.6;opacity:.38;transition:opacity .45s var(--ease),transform .45s var(--ease);transform:scale(.98)}
+.step:last-child{margin-bottom:0}
+.step.on{opacity:1;transform:none;border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+.step p{margin:0 0 .5em}.step p:last-child{margin:0}
+.step b{color:var(--accent)}
+.step .n{display:block;font:700 11px system-ui,sans-serif;letter-spacing:.12em;color:var(--mute);margin-bottom:4px}
+.js .scrolly-fig [data-in],.js .scrolly-fig [data-out]{transition:opacity .5s var(--ease),transform .5s var(--ease)}
+.js .scrolly-fig .sv-off{opacity:0!important;pointer-events:none}
+.js .scrolly-fig text.sv-off,.js .scrolly-fig g.sv-off text{transition-duration:.12s}
+.js .scrolly-fig .sv-hl{stroke:var(--accent);stroke-width:3}
+@media(max-width:760px){
+  .scrolly{display:block}
+  .scrolly-fig{top:50px;height:auto;max-height:50vh;z-index:2;background:var(--bg);padding:6px 0 8px;margin:0 -16px;padding-left:12px;padding-right:12px;border-bottom:1px solid var(--line)}
+  .scrolly-fig svg{max-height:calc(50vh - 14px)}
+  .scrolly-steps{padding:12vh 0 22vh;z-index:1}
+  .step{margin-bottom:58vh;font-size:16.5px}
+}
+.card.open.settled .deep-inner{overflow:visible}
+
+/* ---------- hub ---------- */
+.hub-head{padding:40px 0 8px}
+.hub-head p{color:var(--mute);margin:0}
+.hub-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+.hub-tools input{font:inherit;font-size:14px;padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);flex:1 1 200px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin:8px 0 80px}
+.tile{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:box-shadow .3s var(--ease),transform .3s var(--ease)}
+@media(hover:hover){.tile:hover{box-shadow:var(--shadow-lift);transform:translateY(-3px)}}
+.tile-art{position:relative;aspect-ratio:3/1;background:var(--bg2);border-bottom:1px solid var(--line);overflow:hidden}
+.tile-art>svg{position:absolute;inset:0;width:100%;height:100%}
+.tile-art .ascii-hero{font-size:6px}
+.tile-body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.tile-body h3{font-size:15px;line-height:1.3;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tile-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mute);margin-top:auto}
+.tile .bar{height:5px;border:0;border-radius:3px}
+.tile[hidden]{display:none}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .js .rv{opacity:1;transform:none}
+  .js .draw{stroke-dashoffset:0}
+  .js .cold-line,.js .cold .guess{opacity:1;transform:none}
+}
+
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="tb-home" href="../index.html">← <span>All dives</span></a>
+  <span class="tb-title">RCU grace periods</span>
+  <div class="tb-actions">
+    <button class="tb-btn" id="expand-all" type="button" aria-pressed="false" title="Open every card (deep mode)">⇕ <span class="lbl">Expand all</span></button>
+    <button class="tb-btn" id="theme" type="button" aria-label="Toggle light/dark theme">◐</button>
+    <span class="ring" title="Progress: cards marked 'Got it' + questions you knew">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="r-bg" cx="18" cy="18" r="15"/><circle class="r-fg" cx="18" cy="18" r="15" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/></svg>
+      <b id="ring-pct">0%</b>
+    </span>
+  </div>
+</header>
+
+<section class="cold" id="cold"><div class="cold-inner"><style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{margin:0 0 12px}
+.cv-row b{color:var(--ink)}
+.cv-bar{display:flex;gap:3px;margin:6px 0 4px;height:22px}
+.cv-bar i{display:block;border-radius:3px;background:var(--c);flex:var(--w)}
+.cv-bar i.z{background:var(--code);border:1px dashed var(--line)}
+.js .cv-bar i{transform:scaleX(0);transform-origin:left;animation:cv-in .5s var(--ease) forwards;animation-delay:var(--d,0s)}
+@keyframes cv-in{to{transform:none}}
+</style>
+<p class="cold-line">Linux can run on machines with hundreds or thousands of CPUs.</p>
+<p class="cold-line sm">They all read the same shared tables: routes, files, processes. If every read took a lock, the CPUs would spend their lives queueing. One trick lets the readers skip the queue entirely, and it hinges on a single question: <em>when is it safe to throw the old copy away?</em></p>
+<div class="guess" data-g="cold" data-kind="choice" data-ans="3"><p class="g-q"><span class="g-tag">Guess first</span> In a non-preemptible Linux kernel, what does rcu_read_lock() cost a reader?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">One atomic increment</button><button class="g-opt" type="button" data-k="1">A full memory barrier</button><button class="g-opt" type="button" data-k="2">A spinlock acquire</button><button class="g-opt" type="button" data-k="3">Nothing: it generates no code</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>Nothing.</b> In non-preemptible kernels it compiles to no code at all, and in preemptible ones it stays minimal. All the cost moves to whoever updates.</p></div></div></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>Reader, classic RCU: no code.</b> Nothing to wait for.
+    <div class="cv-bar"><i class="z" style="--w:1"></i></div></div>
+  <div class="cv-row"><b>Updater: milliseconds.</b> It waits one grace period, then frees.
+    <div class="cv-bar"><i style="--c:var(--accent);--w:9;--d:.3s"></i><i style="--c:var(--ok);--w:1;--d:.9s"></i></div></div>
+</div>
+</div><a class="cold-cue" href="#top">RCU grace periods <span>↓</span></a></section>
+<section class="hero" id="top">
+  <div class="hero-art" aria-hidden="true"><svg viewBox="0 0 1200 320" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><pattern id="hd" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" class="f-line"/></pattern></defs><g class="layer" data-depth="0.05"><rect width="1200" height="320" fill="url(#hd)" opacity=".7"/></g><g class="layer" data-depth="0.12"><line x1="60" y1="114" x2="1140" y2="114" class="s-line" stroke-width="1"/><rect x="80" y="100" width="260" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="420" y="100" width="120" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="700" y="100" width="210" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><line x1="60" y1="164" x2="1140" y2="164" class="s-line" stroke-width="1"/><rect x="120" y="150" width="120" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="330" y="150" width="300" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="760" y="150" width="150" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><line x1="60" y1="214" x2="1140" y2="214" class="s-line" stroke-width="1"/><rect x="60" y="200" width="90" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="230" y="200" width="420" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="720" y="200" width="260" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><line x1="60" y1="264" x2="1140" y2="264" class="s-line" stroke-width="1"/><rect x="180" y="250" width="150" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="400" y="250" width="100" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="610" y="250" width="190" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/><rect x="860" y="250" width="110" height="26" rx="6" class="f-code s-line" stroke-width="1.5"/></g><g class="layer" data-depth="0.22"><line x1="560" y1="70" x2="560" y2="290" class="s-acc" stroke-width="3" stroke-dasharray="8 6"/><line x1="940" y1="70" x2="940" y2="290" class="s-ok" stroke-width="3"/><rect x="560" y="70" width="380" height="220" class="f-acc" opacity=".08"/><circle cx="600" cy="113" r="9" class="f-ok"/><circle cx="645" cy="163" r="9" class="f-ok"/><circle cx="850" cy="213" r="9" class="f-ok"/><circle cx="930" cy="263" r="9" class="f-ok"/></g><g class="layer" data-depth="0.3"><rect x="560" y="188" width="380" height="26" rx="6" class="f-warn" opacity=".5"/><circle cx="940" cy="201" r="12" class="f-ok pulse"/><path d="M560 70 L560 290" class="s-acc flow" stroke-width="2" fill="none"/></g></svg></div>
+  <div class="hero-text wrap">
+    <div class="chips rv"><span class="chip">Computer science</span><span class="chip">OS/kernels</span><span class="chip">Depth: hard</span><span class="chip">2026-10-17</span></div>
+    <h1 class="rv" style="--i:1">RCU grace periods: quiescent states, Tree RCU, and call_rcu vs synchronize_rcu</h1>
+    <p class="tldr rv" style="--i:2">RCU lets readers walk shared data with <b>no lock and no atomics</b>. The updater swaps a pointer, then waits one <b>grace period</b>: until every CPU has passed a quiescent state, proving all pre-existing readers are done. Only then is the old copy freed.</p>
+    <p class="why rv" style="--i:3"><b>Why it matters:</b> read-mostly kernel structures scale to hundreds of CPUs because readers never write shared memory. Updaters pay with latency and deferred frees.</p>
+    <div class="stats"><div class="stat rv" style="--i:0"><div class="v">0</div><div class="l">atomics or barriers on the read side (classic RCU)</div></div><div class="stat rv" style="--i:1"><div class="v">16</div><div class="l">default CPUs per leaf rcu_node</div></div><div class="stat rv" style="--i:2"><div class="v">10</div><div class="l">callbacks per batch by default (blimit)</div></div><div class="stat rv" style="--i:3"><div class="v">3 ms</div><div class="l">cap on one callback batch</div></div><div class="stat rv" style="--i:4"><div class="v">10,000</div><div class="l">queued callbacks before the kernel kicks the grace period (qhimark)</div></div></div>
+    <div class="meta-row rv"><span class="badge" data-status data-s="started">Started</span>
+      <span>19 cards</span><span>· ~6 min skim</span><span>· ~31 min deep</span>
+      <span class="g-score" hidden></span>
+      <span>· Read the briefs, open "Go deeper" where you want more.</span></div>
+  </div>
+</section>
+
+<section class="story" id="story"><div class="story-head wrap"><div class="kicker">The whole idea in 8 scrolls</div><h2>How Linux frees memory that thousands of lock-free readers might still be using</h2></div><style>
+#story-fig .sf-cap{fill:var(--ink);font:700 17px var(--serif)}
+#story-fig .sf-id{fill:var(--mute);font:600 11px var(--mono)}
+#story-fig .sf-lab{fill:var(--ink);font:14px system-ui,sans-serif}
+#story-fig .sf-big{fill:var(--ink);font:700 15px system-ui,sans-serif}
+#story-fig .sf-a{fill:var(--accent)}#story-fig .sf-bad{fill:var(--bad)}
+#story-fig .sf-badge{fill:var(--bg);font:700 11px var(--mono)}
+#story-fig .sf-num{fill:var(--ink);font:700 34px var(--serif)}
+</style>
+<div class="scrolly">
+<div class="scrolly-fig"><svg id="story-fig" viewBox="0 0 480 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four CPUs, readers, an unlink line and a grace period that ends when the last old reader finishes"><text x="20" y="26" class="sf-cap" data-in="1" data-out="2">Four CPUs, each running readers</text><text x="20" y="26" class="sf-cap" data-in="2" data-out="3">Updater unlinks the old node</text><text x="20" y="26" class="sf-cap" data-in="3" data-out="4">Who might still hold it? Old readers</text><text x="20" y="26" class="sf-cap" data-in="4" data-out="5">Each CPU reports a quiescent state</text><text x="20" y="26" class="sf-cap" data-in="5" data-out="6">Last report ends the grace period</text><text x="20" y="26" class="sf-cap" data-in="6" data-out="7">Block, or queue a callback</text><text x="20" y="26" class="sf-cap" data-in="7" data-out="8">One CPU never reports: stall</text><text x="20" y="78" class="sf-id">CPU0</text><line x1="62" y1="73" x2="470" y2="73" class="s-line" stroke-width="1"/><text x="20" y="138" class="sf-id">CPU1</text><line x1="62" y1="133" x2="470" y2="133" class="s-line" stroke-width="1"/><text x="20" y="198" class="sf-id">CPU2</text><line x1="62" y1="193" x2="470" y2="193" class="s-line" stroke-width="1"/><text x="20" y="258" class="sf-id">CPU3</text><line x1="62" y1="253" x2="470" y2="253" class="s-line" stroke-width="1"/><rect x="80" y="60" width="120" height="26" rx="6" class="f-code s-line" stroke-width="1.5" data-in="1" data-hl="3 4 5"/><rect x="70" y="120" width="70" height="26" rx="6" class="f-code s-line" stroke-width="1.5" data-in="1"/><rect x="90" y="180" width="150" height="26" rx="6" class="f-code s-line" stroke-width="1.5" data-in="1" data-out="7" data-hl="3 4 5"/><rect x="90" y="180" width="380" height="26" rx="6" class="f-bad s-line" stroke-width="1.5" data-in="7"/><rect x="190" y="240" width="50" height="26" rx="6" class="f-ok s-line" stroke-width="1.5" data-in="3"/><line x1="150" y1="44" x2="150" y2="282" class="s-acc" stroke-width="3" stroke-dasharray="7 5" data-in="2"/><text x="156" y="300" class="sf-big sf-a" data-in="2" data-out="4">unlink</text><text x="20" y="330" class="sf-lab" data-in="3" data-out="4">Old readers (started before unlink)</text><text x="20" y="352" class="sf-lab" data-in="3" data-out="4">may still hold the old node. New ones can’t.</text><rect x="150" y="44" width="170" height="238" class="f-acc" opacity=".09" data-in="5" data-out="7"/><line x1="320" y1="44" x2="320" y2="282" class="s-ok" stroke-width="3" data-in="5" data-out="7"/><text x="326" y="300" class="sf-big" data-in="5" data-out="7">GP ends</text><circle cx="150" cy="133" r="8" class="f-ok s-ink" data-in="4" data-out="7"/><circle cx="215" cy="73" r="8" class="f-ok s-ink" data-in="4" data-out="7"/><circle cx="262" cy="253" r="8" class="f-ok s-ink" data-in="4" data-out="7"/><circle cx="320" cy="193" r="8" class="f-ok s-ink" data-in="5" data-out="7"/><text x="20" y="330" class="sf-lab" data-in="4" data-out="5">Quiescent state: a context switch, idle</text><text x="20" y="352" class="sf-lab" data-in="4" data-out="5">or user mode proves “no old reader here”.</text><text x="20" y="330" class="sf-lab" data-in="5" data-out="6">Last dot lights up: nobody can hold it.</text><text x="20" y="352" class="sf-lab" data-in="5" data-out="6">Now freeing the old node is safe.</text><rect x="150" y="330" width="170" height="16" rx="5" class="f-acc" data-in="6" data-out="7"/><text x="156" y="343" class="sf-badge" data-in="6" data-out="7">synchronize_rcu(): sleeps</text><rect x="150" y="354" width="14" height="16" rx="4" class="f-acc2" data-in="6" data-out="7"/><text x="170" y="367" class="sf-lab" data-in="6" data-out="7">call_rcu(): returns now, callback runs later</text><text x="20" y="400" class="sf-lab" data-in="6" data-out="7">Same wait, two ways to spend it.</text><text x="20" y="330" class="sf-lab" data-in="7" data-out="8">CPU2 loops in the kernel and never</text><text x="20" y="352" class="sf-lab" data-in="7" data-out="8">switches: the GP can’t end, memory piles up.</text><text x="20" y="400" class="sf-big sf-bad" data-in="7" data-out="8">RCU CPU stall warning fires.</text><rect x="0" y="0" width="480" height="430" class="f-bg" opacity=".97" data-in="8"/><text x="30" y="110" class="sf-num" data-in="8">0</text><text x="30" y="134" class="sf-lab" data-in="8">read-side atomics or barriers</text><text x="250" y="110" class="sf-num" data-in="8">16</text><text x="250" y="134" class="sf-lab" data-in="8">CPUs per leaf rcu_node (default)</text><text x="30" y="250" class="sf-num" data-in="8">10</text><text x="30" y="274" class="sf-lab" data-in="8">callbacks per batch to start (blimit)</text><text x="250" y="250" class="sf-num" data-in="8">3 ms</text><text x="250" y="274" class="sf-lab" data-in="8">cap on one callback batch</text></svg></div>
+<div class="scrolly-steps">
+<div class="step"><p class="dropcap">A kernel keeps a list that many CPUs read all day: routing entries, file lookups, module lists. Each CPU walks it inside a short <b>read-side section</b>. Readers take no lock and write nothing. That is the whole point.</p></div>
+<div class="step"><p><b>An updater arrives.</b> It builds a new version, then flips one pointer so the list no longer reaches the old node. From this instant, any reader that starts will only ever see the new one.</p></div>
+<div class="step"><p><b>But the old node can’t be freed yet.</b> Readers that began <em>before</em> the flip may still be looking at it, mid-walk. A reader that began after the flip (green) can never reach it, so the updater doesn’t care about that one.</p></div>
+<div class="step"><p><b>How do you know old readers are done without asking them?</b> In classic RCU a reader can’t sleep. So if a CPU does a context switch, goes idle or returns to user space, it is provably not inside an old read section. That moment is a <b>quiescent state</b>.</p></div>
+<div class="step"><p><b>The grace period ends</b> when every CPU has passed through one after the unlink. The slow CPU2 decides when. Now nobody can hold the old node, and it can be freed.</p></div>
+<div class="step"><p><b>The updater has two choices.</b> <code>synchronize_rcu()</code> sleeps through the grace period, typically milliseconds. <code>call_rcu()</code> queues a callback and returns at once; the callback runs after the grace period ends.</p></div>
+<div class="step"><p><b>What if a CPU never reports?</b> A CPU stuck in a long loop in the kernel never passes through a quiescent state. The grace period can’t finish, every deferred free waits behind it and memory grows. The kernel prints an RCU stall warning.</p></div>
+<div class="step"><p><b>The trade.</b> Readers pay essentially nothing: no atomics, no barriers in the classic case. Updaters pay milliseconds of latency and a delayed free. Callbacks are drained in small batches so one CPU doesn’t freeze under a flood.</p></div>
+</div>
+</div>
+</section>
+
+<nav class="dots" aria-label="Cards"><a href="#c-plain" data-id="plain" aria-label="Tear down the old sign only after every shopper has left the aisle"><span>Tear down the old sign only after every shopper has left the aisle</span></a><a href="#c-ctx" data-id="ctx" aria-label="Six things to know first"><span>Six things to know first</span></a><a href="#c-world" data-id="world" aria-label="Used all over Linux, touched through six calls"><span>Used all over Linux, touched through six calls</span></a><a href="#c-onel" data-id="onel" aria-label="“Wait for pre-existing readers” hides five things"><span>“Wait for pre-existing readers” hides five things</span></a><a href="#c-problem" data-id="problem" aria-label="A free racing a reader is a use-after-free, and locks cost every reader"><span>A free racing a reader is a use-after-free, and locks cost every reader</span></a><a href="#c-model" data-id="model" aria-label="A grace period is a bus that waits for every old passenger"><span>A grace period is a bus that waits for every old passenger</span></a><a href="#c-mech" data-id="mech" aria-label="One list update, from unlink to free"><span>One list update, from unlink to free</span></a><a href="#c-math" data-id="math" aria-label="No equations, but one invariant and a wrap-safe counter"><span>No equations, but one invariant and a wrap-safe counter</span></a><a href="#c-why" data-id="why" aria-label="Non-blocking readers make “this CPU switched” prove “no old reader here”"><span>Non-blocking readers make “this CPU switched” prove “no old reader here”</span></a><a href="#c-knobs" data-id="knobs" aria-label="Batch size, FQS timing, expedited, lazy, and other reclaim schemes"><span>Batch size, FQS timing, expedited, lazy, and other reclaim schemes</span></a><a href="#c-breaks" data-id="breaks" aria-label="One stuck CPU blocks every free, and callbacks can flood"><span>One stuck CPU blocks every free, and callbacks can flood</span></a><a href="#c-wild" data-id="wild" aria-label="Tree RCU, preemptible RCU, NOCB, SRCU and Tasks RCU"><span>Tree RCU, preemptible RCU, NOCB, SRCU and Tasks RCU</span></a><a href="#c-frontier" data-id="frontier" aria-label="Hazard pointers return to the kernel, and lazy RCU saves power"><span>Hazard pointers return to the kernel, and lazy RCU saves power</span></a><a href="#c-open" data-id="open" aria-label="What stays unsolved"><span>What stays unsolved</span></a><a href="#c-lineage" data-id="lineage" aria-label="From DYNIX/ptx to Tree RCU"><span>From DYNIX/ptx to Tree RCU</span></a><a href="#c-hands" data-id="hands" aria-label="Simulate a grace period in 30 seconds"><span>Simulate a grace period in 30 seconds</span></a><a href="#c-quiz" data-id="quiz" aria-label="Test yourself"><span>Test yourself</span></a><a href="#c-next" data-id="next" aria-label="Three dives that build on this"><span>Three dives that build on this</span></a><a href="#c-sources" data-id="sources" aria-label="Docs, code and papers"><span>Docs, code and papers</span></a></nav>
+
+<main class="wrap">
+<div class="group rv">Plain English</div>
+<article class="card rv plain" id="c-plain" data-id="plain">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="30" width="50" height="40" rx="5" class="f-panel s-line"/><rect x="96" y="30" width="50" height="40" rx="5" class="f-hl s-acc"/><path d="M64 50 H96" class="s-acc flow" stroke-width="2" fill="none"/><circle cx="39" cy="50" r="7" class="f-mute"/><circle cx="121" cy="50" r="7" class="f-acc"/></svg></div>
+<div class="card-body"><div class="kicker">In everyday words</div><h2>Tear down the old sign only after every shopper has left the aisle</h2>
+<div class="brief"><p>A shop swaps a price sign. Shoppers already reading the old one finish in peace; new shoppers see the new sign. The old sign is thrown out only once everyone who was looking has walked away.</p><p>RCU does that for computer memory, and readers never wait.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-plain">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-plain"><div class="deep-inner"><div class="deep-content">
+<p class="dropcap">Imagine a shop with a price sign over one aisle. Shoppers glance at it all day. The manager wants to swap it for a new one, but a few shoppers are mid-glance at the old sign. Stopping everyone and asking them to look away would jam the aisle. So the manager does something simpler: hangs the new sign where new shoppers will see it, then waits until every shopper who was already looking at the old one has walked on. Only then is the old sign thrown out.</p>
+<p>A big computer has the same problem. Many processors read the same shared table all the time, and sometimes one of them needs to change it. RCU, "read-copy-update", lets the readers go on without locks or waiting. The changer publishes the new version, waits for the old readers to finish (the "grace period"), then frees the old one. Readers are as fast as they can possibly be. The one who changes things pays by waiting.</p>
+<h3 id="example">Everyday example</h3>
+<p>A network router keeps a list of 3 routes: <code>A → B → C</code>. Four processor cores look up routes constantly. Core 2 is partway through reading B when an admin deletes B.</p>
+<p>The kernel makes the list <code>A → C</code> in one step. Core 3 starts a lookup a moment later and never sees B. Core 2 is still looking at B, so B stays in memory. Each core announces, as it goes about its business, "I'm between lookups now". When core 2 has announced it and the other three have too, nobody can be holding B. The kernel frees it.</p>
+<p><b>Now the same thing, technically.</b></p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Context</div>
+<article class="card rv" id="c-ctx" data-id="ctx">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="22" width="18" height="40" rx="3" class="f-code s-line"/><rect x="38" y="32" width="18" height="30" rx="3" class="f-code s-line"/><rect x="62" y="22" width="18" height="40" rx="3" class="f-code s-line"/><rect x="86" y="32" width="18" height="30" rx="3" class="f-code s-line"/><rect x="110" y="22" width="18" height="40" rx="3" class="f-code s-line"/><rect x="134" y="32" width="18" height="30" rx="3" class="f-code s-line"/></svg></div>
+<div class="card-body"><div class="kicker">§1 · Prerequisites</div><h2>Six things to know first</h2>
+<div class="brief"><ul><li><b>Read-mostly data</b> shared across many CPUs.</li><li><b>Locks and cache lines</b>: even a read lock bounces a line.</li><li><b>Context switch, idle, user mode</b> as scheduler events.</li></ul></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-ctx">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-ctx"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><b>Read-mostly shared data.</b> Structures read far more often than written: lookup tables, lists, hash chains.</li>
+<li><b>Locks cost readers.</b> Even a reader-writer lock makes every reader write the lock word, bouncing a cache line between CPUs.</li>
+<li><b>Use-after-free.</b> Freeing memory another CPU still dereferences. This is the bug RCU exists to prevent.</li>
+<li><b>Context switch, idle, user mode.</b> Scheduler events a CPU goes through anyway. RCU reads them as evidence.</li>
+<li><b>Memory ordering.</b> A store-release makes earlier writes visible before the pointer that exposes them. See the <a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">kernel's RCU primer</a>.</li>
+<li><b>Preemption.</b> Whether the kernel can switch away from code at any point. It changes what a "quiescent state" can be.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-world" data-id="world">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="12" y="18" width="136" height="64" rx="6" class="f-panel s-line"/><path d="M24 40 H70 M24 54 H110 M24 68 H60" class="s-mute" stroke-width="3" stroke-linecap="round"/><circle cx="128" cy="40" r="6" class="f-ok"/></svg></div>
+<div class="card-body"><div class="kicker">§1b · Real-world context</div><h2>Used all over Linux, touched through six calls</h2>
+<div class="brief"><p>Linux uses RCU in networking, VFS dentry lookups, the process list and module code. You touch <code>rcu_read_lock</code>, <code>rcu_dereference</code>, <code>rcu_assign_pointer</code>, <code>synchronize_rcu</code>, <code>call_rcu</code>, <code>kfree_rcu</code>.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-world">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-world"><div class="deep-inner"><div class="deep-content">
+<h3>What it is</h3>
+<p>RCU is a synchronisation mechanism for read-mostly data. Readers mark their section with <code>rcu_read_lock()</code> / <code>rcu_read_unlock()</code> and fetch pointers with <code>rcu_dereference()</code>. An updater publishes a new version with <code>rcu_assign_pointer()</code>, then defers freeing the old one until a <b>grace period</b> has elapsed: every read-side section that began before the wait has finished. In a non-preemptible kernel the read-side markers generate no code, and in a preemptible one they stay minimal, with no atomic read-modify-write and no barriers (<a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">kernel docs</a>).</p>
+<h3>Why it exists</h3>
+<p>Reader-writer locks make every reader write a shared lock word, so on many CPUs the "read" path becomes a cache-line fight. RCU moves that cost onto the rare updater. The price: updaters can't free immediately and must either sleep (<code>synchronize_rcu()</code>) or hand off a callback.</p>
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Linux kernel</b><br>The primary home. The tree lives in <code>kernel/rcu/</code>; docs in <code>Documentation/RCU</code>.</div>
+<div class="gc"><b>Linux list API</b><br><code>list_add_rcu()</code>, <code>list_for_each_entry_rcu()</code> for RCU-protected lists.</div>
+<div class="gc"><b>Linux free path</b><br><code>kfree_rcu()</code> is the common way to free an RCU-protected object.</div>
+<div class="gc"><b>Preempt-RT kernels</b><br>Preemptible RCU with priority boosting for preempted readers.</div>
+</div>
+<div class="callout flag"><b>Not re-verified this run:</b> that RCU backs particular subsystems (VFS path walk, routing tables, the task list) and userspace ports such as liburcu. They are well known, but I did not fetch a source for them here. The first four boxes above come from the kernel docs and source I read.</div>
+<h3>How it's used</h3>
+<pre><code>struct foo { int a; struct rcu_head rcu; };
+struct foo __rcu *gp;
+
+/* reader */
+rcu_read_lock();
+p = rcu_dereference(gp);
+if (p) use(p-&gt;a);
+rcu_read_unlock();          /* p must not be used after this */
+
+/* updater (holds its own lock) */
+new = kmalloc(sizeof(*new), GFP_KERNEL);
+new-&gt;a = 42;
+old = rcu_dereference_protected(gp, lockdep_is_held(&amp;my_lock));
+rcu_assign_pointer(gp, new);     /* store-release */
+synchronize_rcu();               /* sleeps one grace period */
+kfree(old);
+/* or, without sleeping: kfree_rcu(old, rcu); */</code></pre>
+<h3>When to use it, when not</h3>
+<div class="two">
+<div class="use"><b>Use</b><ul><li>Reads vastly outnumber writes.</li><li>Readers can tolerate seeing a slightly old version.</li><li>Readers must not block in the classic flavour.</li></ul></div>
+<div class="skip"><b>Skip</b><ul><li>Writes are frequent; the grace-period cost dominates.</li><li>Readers must always see the latest value.</li><li>Memory is tight and a stalled reader could block frees.</li></ul></div>
+</div>
+<h3>Who should care</h3>
+<p>Kernel and driver authors, anyone debugging an "rcu_sched detected stall" message, and storage or networking engineers whose workloads hit RCU callback floods.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Technical deep dive</div>
+<article class="card rv" id="c-onel" data-id="onel">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="22" width="132" height="18" rx="4" class="f-hl s-warn"/><rect x="14" y="48" width="38" height="12" rx="3" class="f-code s-line"/><rect x="60" y="48" width="38" height="12" rx="3" class="f-code s-line"/><rect x="106" y="48" width="40" height="12" rx="3" class="f-code s-line"/><rect x="14" y="68" width="38" height="12" rx="3" class="f-code s-line"/></svg></div>
+<div class="card-body"><div class="kicker">§2 · The one-liner</div><h2>“Wait for pre-existing readers” hides five things</h2>
+<div class="brief"><p>Later readers may outlive the wait. Nobody tracks readers: CPUs report instead. “Done” is per CPU, not global. Freeing is a separate step. And updaters still need their own lock.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-onel">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-onel"><div class="deep-inner"><div class="deep-content">
+<p>The one-liner: <b>"RCU waits for all existing readers to finish before freeing."</b></p>
+<p>What that sentence hides:</p>
+<ol>
+<li><b>Later readers don't count.</b> The guarantee covers sections that began before the wait. A reader starting afterwards may run past the end of the grace period. It can't see the old node, so that's fine.</li>
+<li><b>Nobody tracks readers.</b> There is no reader registry. The kernel infers "no old readers" from CPUs reporting quiescent states. That works because classic read sections can't block.</li>
+<li><b>"Done" is a per-CPU conclusion, merged by a tree.</b> Tree RCU combines per-CPU reports through <code>rcu_node</code> structures so thousands of CPUs don't hit one counter.</li>
+<li><b>Waiting and freeing are separate.</b> <code>synchronize_rcu()</code> blocks you. <code>call_rcu()</code> queues a callback that a later batch runs. A callback doesn't run the instant the grace period ends.</li>
+<li><b>Updaters still need a lock.</b> RCU coordinates readers with updaters. Two updaters racing each other need their own mutual exclusion.</li>
+</ol>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-problem" data-id="problem">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="14" width="70" height="14" rx="3" class="f-ok"/><rect x="14" y="40" width="130" height="14" rx="3" class="f-warn"/><rect x="14" y="66" width="20" height="14" rx="3" class="f-bad"/><text x="90" y="25" class="t-mute" font-size="10">read</text><text x="14" y="94" class="t-mute" font-size="10">free early = crash</text></svg></div>
+<div class="card-body"><div class="kicker">§3 · The problem</div><h2>A free racing a reader is a use-after-free, and locks cost every reader</h2>
+<div class="brief"><p>Readers dominate, so making each one lock hurts. Without a lock, the updater cannot tell when it may free. RCU moves all cost to the updater: <b>readers do no atomics</b>.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-problem">Go deeper <span class="chev">▸</span> <small>2 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-problem"><div class="deep-inner"><div class="deep-content">
+<div class="pull"><b>0</b><span>atomic operations or barriers a classic RCU reader executes</span></div>
+<p>Two threads, one pointer. A reader loads <code>p = gp</code> and starts using <code>p-&gt;a</code>. Meanwhile an updater replaces <code>gp</code> and calls <code>kfree(old)</code>. If the reader's load happened first, the reader now reads freed memory. That is a use-after-free.</p>
+<h3>The usual fixes, and what they cost</h3>
+<ul>
+<li><b>A lock around every access.</b> Correct, but each reader writes the lock word. With many CPUs reading, that single cache line bounces between them.</li>
+<li><b>A reference count per object.</b> Each reader increments and decrements it: two atomic operations on a shared line per lookup.</li>
+</ul>
+<p>Both make the common case (a read) pay for the rare case (an update). RCU's constraint: <b>readers must write nothing shared</b>. Then the updater can't see readers at all, so it needs another way to know when no old reader remains. That "another way" is the grace period.</p>
+<div class="callout gotcha"><b>Unverified number I'm leaving out:</b> a research agent found no source for a typical <code>synchronize_rcu()</code> latency in milliseconds. The kernel docs only say expedited grace periods cut it from milliseconds-ish to tens of microseconds at the cost of extra CPU. I model it in the toy simulator rather than quote a figure.</div>
+<figure class="fig fig-own" id="fig-timeline"><div class="fig-svg" role="img" aria-label="Four CPUs: only readers that began before the unlink hold up the grace period."><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four CPUs with read-side sections, the unlink point and the grace period that ends when the last pre-existing reader finishes"><style>.t{font:13px system-ui,sans-serif}.tb{font:700 13px system-ui,sans-serif}</style><text x="14" y="78" class="t t-mute">CPU 0</text><line x1="70" y1="73" x2="740" y2="73" class="s-line"/><text x="14" y="138" class="t t-mute">CPU 1</text><line x1="70" y1="133" x2="740" y2="133" class="s-line"/><text x="14" y="198" class="t t-mute">CPU 2</text><line x1="70" y1="193" x2="740" y2="193" class="s-line"/><text x="14" y="258" class="t t-mute">CPU 3</text><line x1="70" y1="253" x2="740" y2="253" class="s-line"/><rect x="260" y="40" width="420" height="230" class="f-acc" opacity=".08"/><rect x="140" y="60" width="200" height="26" rx="6" class="f-acc s-line" opacity="0.55"/><text x="148" y="78" class="t t-ink">pre-existing reader</text><rect x="120" y="120" width="100" height="26" rx="6" class="f-code s-line" opacity="1"/><text x="128" y="138" class="t t-ink">ended before unlink</text><rect x="160" y="180" width="430" height="26" rx="6" class="f-acc s-line" opacity="0.55"/><text x="168" y="198" class="t t-ink">pre-existing reader (slow)</text><rect x="300" y="240" width="80" height="26" rx="6" class="f-ok s-line" opacity="1"/><text x="308" y="258" class="t t-ink">reader after unlink</text><line x1="260" y1="40" x2="260" y2="278" class="s-acc" stroke-width="3" stroke-dasharray="8 5"/><text x="266" y="32" class="tb t-ink">unlink: new readers can no longer see the old node</text><line x1="680" y1="40" x2="680" y2="278" class="s-ok" stroke-width="3"/><text x="520" y="298" class="tb t-ink">grace period ends: free is now safe</text><circle cx="350" cy="73" r="8" class="f-ok s-ink"/><circle cx="230" cy="133" r="8" class="f-ok s-ink"/><circle cx="680" cy="193" r="8" class="f-ok s-ink"/><circle cx="400" cy="253" r="8" class="f-ok s-ink"/><text x="266" y="318" class="t t-mute">green dots = quiescent state (context switch, idle, user mode)</text></svg></div><figcaption><b>Figure 1.</b> Four CPUs: only readers that began before the unlink hold up the grace period.<span class="fig-cite">Original diagram</span></figcaption></figure>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-model" data-id="model">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="40" cy="50" r="18" class="f-code s-line"/><circle cx="80" cy="50" r="18" class="f-hl s-acc"/><circle cx="120" cy="50" r="18" class="f-panel s-line"/><path d="M58 50 H62 M98 50 H102" class="s-mute" stroke-width="2"/></svg></div>
+<div class="card-body"><div class="kicker">§4 · Mental model</div><h2>A grace period is a bus that waits for every old passenger</h2>
+<div class="brief"><p>Readers are passengers boarded before the stop. The bus can’t leave the depot-cleanup until all have got off. Analogy breaks: nobody is ever counted, and later boarders never delay it.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-model">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-model"><div class="deep-inner"><div class="deep-content">
+<p>Think of a bus depot. A bus (the grace period) can't be cleaned out until every passenger who boarded <em>before</em> the old route closed has stepped off. Passengers who board after the route change take the new route and never matter.</p>
+<h3>Where the analogy breaks</h3>
+<ul>
+<li><b>Nobody counts passengers.</b> RCU never records who is reading. It watches each CPU for a moment that proves the CPU is between sections.</li>
+<li><b>There's no single bus.</b> Different CPUs can be on different grace periods at once: each carries its own sequence number and its own callback segments.</li>
+<li><b>Passengers can't be asked to hurry.</b> A reader that never finishes blocks the grace period for everybody until the kernel complains with a stall warning.</li>
+<li><b>Freeing isn't the end of the bus ride.</b> After the grace period, callbacks still wait their turn in a batch.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-mech" data-id="mech">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="10" y="14" width="70" height="10" rx="3" class="f-code s-line"/><rect x="30" y="34" width="50" height="10" rx="3" class="f-code s-line"/><rect x="20" y="54" width="100" height="10" rx="3" class="f-code s-line"/><rect x="70" y="74" width="40" height="10" rx="3" class="f-code s-line"/><line x1="60" y1="8" x2="60" y2="92" class="s-acc" stroke-dasharray="4 3" stroke-width="2"/><circle cx="52" cy="19" r="4" class="f-ok"/><circle cx="102" cy="59" r="4" class="f-ok"/><line x1="120" y1="8" x2="120" y2="92" class="s-ok" stroke-width="2"/></svg></div>
+<div class="card-body"><div class="kicker">§5 · Mechanism, traced</div><h2>One list update, from unlink to free</h2>
+<div class="guess" data-g="later" data-kind="choice" data-ans="1"><p class="g-q"><span class="g-tag">Guess first</span> A reader starts one microsecond after the updater unlinks the old node. Does the grace period wait for it?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">Yes, it waits for all readers</button><button class="g-opt" type="button" data-k="1">No, only pre-existing readers</button><button class="g-opt" type="button" data-k="2">Only if on the same CPU</button><button class="g-opt" type="button" data-k="3">It depends on the lock</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>No.</b> The reader started after the unlink, so it can never reach the old node. Grace periods wait only for readers that already existed.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>Unlink → start a grace period → each CPU hits a quiescent state → the combining tree clears bits up to the root → callbacks move DONE → freed. Interactive step-through inside.</p><p class="mini">Step-through inside.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-mech">Go deeper <span class="chev">▸</span> <small>4 min · 3 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-mech"><div class="deep-inner"><div class="deep-content">
+<style>
+#mech-w .ln{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}
+#mech-w .nd{border:2px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--code);font:600 13px ui-monospace,monospace}
+#mech-w .nd.old{border-color:var(--warn);background:var(--hl)}
+#mech-w .nd.gone{opacity:.35;text-decoration:line-through}
+#mech-w .nd.freed{border-color:var(--ok);opacity:.5}
+#mech-w .cpu{display:inline-block;margin:3px 6px 3px 0;padding:3px 9px;border-radius:12px;border:1px solid var(--line);font:12px ui-monospace,monospace;background:var(--code)}
+#mech-w .cpu.q{background:var(--plain);border-color:var(--ok)}
+#mech-w .cpu.r{border-color:var(--warn);background:var(--hl)}
+#mech-w .mask{font:13px ui-monospace,monospace;color:var(--accent)}
+</style>
+<p>One concrete update: delete node <code>B</code> from <code>A → B → C</code> on a 4-CPU box where CPU2 is mid-read on B. Step through it.</p>
+<div class="widget" id="mech-w" role="group" aria-label="Grace period step-through">
+<div class="ln" id="mech-list"></div>
+<div id="mech-cpus"></div>
+<div class="mask" id="mech-mask"></div>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<script>
+(function(){
+  var steps=[
+   {l:['A','B','C'],old:1,gone:0,fr:0,c:['r','n','r','n'],m:'',t:'Four CPUs. CPU0 and CPU2 are inside <code>rcu_read_lock()</code> sections that may hold B.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','n','r','n'],m:'',t:'<code>rcu_assign_pointer()</code> unlinks B with one store-release. B is still allocated. New readers can only reach A and C.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','n','r','n'],m:'root qsmask = 0b1111  (all four CPUs owe a quiescent state)',t:'<code>synchronize_rcu()</code> (or the first <code>call_rcu()</code>) wakes the GP kthread. <code>rcu_gp_init()</code> starts a grace period and sets the mask bits.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','q','r','q'],m:'qsmask = 0b0101  (CPU1 and CPU3 reported: idle / context switch)',t:'CPU1 and CPU3 hit quiescent states and clear their bits. Combining happens in leaf <code>rcu_node</code> structures first.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['q','q','r','q'],m:'qsmask = 0b0100  (CPU0 finished its read, switched)',t:'CPU0 leaves its read section and reports. Only CPU2 is left. The GP kthread wakes every few jiffies and scans for holdouts (force-quiescent-state).'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['q','q','q','q'],m:'root qsmask = 0  → grace period over',t:'CPU2 finishes and reports. The last cleared bit propagates up; the root mask hits zero. <code>rcu_gp_cleanup()</code> advances callbacks.'},
+   {l:['A','C'],old:0,gone:1,fr:1,c:['n','n','n','n'],m:'',t:'<code>synchronize_rcu()</code> returns and the updater calls <code>kfree(B)</code>. Or, with <code>call_rcu()</code>, the callback has moved to the DONE segment and <code>rcu_do_batch()</code> runs it in a batch.'}
+  ], i=0, $=function(x){return document.getElementById(x)};
+  function r(){
+    var s=steps[i],h='';
+    s.l.forEach(function(n,k){h+=(k?'<span>→</span>':'')+'<span class="nd">'+n+'</span>';});
+    if(s.gone||s.fr) h+='<span class="nd '+(s.fr?'freed':'gone old')+'">B'+(s.fr?' (freed)':' (unlinked, still allocated)')+'</span>';
+    $('mech-list').innerHTML=h;
+    var c='';s.c.forEach(function(x,k){c+='<span class="cpu '+(x==='q'?'q':x==='r'?'r':'')+'">cpu'+k+(x==='r'?' in read':x==='q'?' quiescent':'')+'</span>';});
+    $('mech-cpus').innerHTML=c;$('mech-mask').textContent=s.m;
+    $('mech-info').innerHTML=s.t;$('mech-n').textContent=(i+1)+' / '+steps.length;
+    $('mech-prev').disabled=i===0;$('mech-next').disabled=i===steps.length-1;
+  }
+  $('mech-prev').onclick=function(){if(i>0){i--;r();}};
+  $('mech-next').onclick=function(){if(i<steps.length-1){i++;r();}};
+  r();
+})();
+</script>
+<h3>What the source does</h3>
+<p>I read <code>kernel/rcu/tree.c</code> at a recent mainline snapshot. The grace-period kthread is one loop, handling one grace period at a time:</p>
+<pre><code>for (;;) {
+    for (;;) {                       /* wait for a GP request */
+        gp_state = RCU_GP_WAIT_GPS;
+        swait_event_idle_exclusive(gp_wq, gp_flags &amp; RCU_GP_FLAG_INIT);
+        gp_state = RCU_GP_DONE_GPS;
+        if (rcu_gp_init()) break;
+    }
+    rcu_gp_fqs_loop();               /* wait, then force quiescent states */
+    gp_state = RCU_GP_CLEANUP;
+    rcu_gp_cleanup();
+    gp_state = RCU_GP_CLEANED;
+}</code></pre>
+<figure class="fig fig-own" id="fig-gpk"><div class="fig-svg" role="img" aria-label="The grace-period kthread runs one grace period at a time, forever."><svg viewBox="0 0 760 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Grace-period kthread loop: wait for start, init, force quiescent states, cleanup"><style>.t{font:13px system-ui,sans-serif}.tb{font:700 13px system-ui,sans-serif}.m{font:12px ui-monospace,monospace}</style><rect x="14" y="70" width="165" height="96" rx="9" class="f-panel s-line" stroke-width="2"/><text x="96" y="92" text-anchor="middle" class="tb t-ink">WAIT_GPS</text><text x="96" y="116" text-anchor="middle" class="t t-mute">sleep until a</text><text x="96" y="132" text-anchor="middle" class="t t-mute">call_rcu / sync</text><text x="96" y="148" text-anchor="middle" class="t t-mute">asks for a GP</text><path d="M179 118 H200" class="s-acc" stroke-width="3" fill="none"/><rect x="200" y="70" width="165" height="96" rx="9" class="f-panel s-line" stroke-width="2"/><text x="282" y="92" text-anchor="middle" class="tb t-ink">INIT</text><text x="282" y="116" text-anchor="middle" class="t t-mute">rcu_gp_init:</text><text x="282" y="132" text-anchor="middle" class="t t-mute">bump gp_seq,</text><text x="282" y="148" text-anchor="middle" class="t t-mute">set qsmask bits</text><path d="M365 118 H386" class="s-acc" stroke-width="3" fill="none"/><rect x="386" y="70" width="165" height="96" rx="9" class="f-hl s-line" stroke-width="2"/><text x="468" y="92" text-anchor="middle" class="tb t-ink">WAIT_FQS / DOING_FQS</text><text x="468" y="116" text-anchor="middle" class="t t-mute">sleep a few jiffies,</text><text x="468" y="132" text-anchor="middle" class="t t-mute">then scan CPUs</text><text x="468" y="148" text-anchor="middle" class="t t-mute">for holdouts</text><path d="M551 118 H572" class="s-acc" stroke-width="3" fill="none"/><rect x="572" y="70" width="165" height="96" rx="9" class="f-panel s-line" stroke-width="2"/><text x="654" y="92" text-anchor="middle" class="tb t-ink">CLEANUP</text><text x="654" y="116" text-anchor="middle" class="t t-mute">rcu_gp_cleanup:</text><text x="654" y="132" text-anchor="middle" class="t t-mute">advance callbacks,</text><text x="654" y="148" text-anchor="middle" class="t t-mute">wake CPUs</text><path d="M380 70 C380 30 480 30 480 70" class="s-mute flow" stroke-width="2" fill="none"/><text x="430" y="26" text-anchor="middle" class="t t-mute">loop until root qsmask == 0</text><path d="M690 166 C690 220 100 220 100 166" class="s-mute" stroke-width="2" fill="none"/><text x="395" y="238" text-anchor="middle" class="t t-mute">for (;;)  one grace period at a time, forever (rcu_gp_kthread)</text></svg></div><figcaption><b>Figure 2.</b> The grace-period kthread runs one grace period at a time, forever.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<p>Inside <code>rcu_gp_fqs_loop()</code> the kthread sleeps for <code>jiffies_till_first_fqs</code>, then wakes. It exits when the root's <code>-&gt;qsmask</code> is zero and no preempted readers block the grace period. Otherwise, once the force-quiescent-state time has passed, it calls <code>rcu_gp_fqs()</code> to look for CPUs that haven't reported, then sleeps for <code>jiffies_till_next_fqs</code>. If callbacks are overloaded (<code>cbovld</code>) the sleep is cut to about a third.</p>
+<figure class="fig fig-own" id="fig-tree"><div class="fig-svg" role="img" aria-label="Eight CPUs, two leaf nodes and a root: quiescent-state reports combine as they climb."><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tree RCU combining tree: root, two leaf rcu_node structures, eight CPUs and the qsmask bits"><style>.t{font:13px system-ui,sans-serif}.tb{font:700 13px system-ui,sans-serif}.m{font:12px ui-monospace,monospace}</style><rect x="290" y="20" width="180" height="56" rx="8" class="f-hl s-acc" stroke-width="2"/><text x="380" y="42" text-anchor="middle" class="tb t-ink">root rcu_node</text><text x="380" y="62" text-anchor="middle" class="m t-mute">qsmask = 0b11 → 0b01 → 0b00</text><rect x="110" y="130" width="200" height="56" rx="8" class="f-panel s-line" stroke-width="2"/><text x="210" y="152" text-anchor="middle" class="tb t-ink">leaf rcu_node 0</text><text x="210" y="172" text-anchor="middle" class="m t-mute">qsmask: 4 bits, one per CPU</text><path d="M210 130 L380 76" class="s-mute flow" stroke-width="2" fill="none"/><rect x="112" y="250" width="40" height="36" rx="6" class="f-code s-line"/><text x="132" y="273" text-anchor="middle" class="m t-ink">cpu0</text><path d="M132 250 L210 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="162" y="250" width="40" height="36" rx="6" class="f-ok s-line"/><text x="182" y="273" text-anchor="middle" class="m t-ink">cpu1</text><path d="M182 250 L210 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="212" y="250" width="40" height="36" rx="6" class="f-ok s-line"/><text x="232" y="273" text-anchor="middle" class="m t-ink">cpu2</text><path d="M232 250 L210 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="262" y="250" width="40" height="36" rx="6" class="f-code s-line"/><text x="282" y="273" text-anchor="middle" class="m t-ink">cpu3</text><path d="M282 250 L210 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="450" y="130" width="200" height="56" rx="8" class="f-panel s-line" stroke-width="2"/><text x="550" y="152" text-anchor="middle" class="tb t-ink">leaf rcu_node 1</text><text x="550" y="172" text-anchor="middle" class="m t-mute">qsmask: 4 bits, one per CPU</text><path d="M550 130 L380 76" class="s-mute flow" stroke-width="2" fill="none"/><rect x="452" y="250" width="40" height="36" rx="6" class="f-ok s-line"/><text x="472" y="273" text-anchor="middle" class="m t-ink">cpu4</text><path d="M472 250 L550 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="502" y="250" width="40" height="36" rx="6" class="f-ok s-line"/><text x="522" y="273" text-anchor="middle" class="m t-ink">cpu5</text><path d="M522 250 L550 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="552" y="250" width="40" height="36" rx="6" class="f-code s-line"/><text x="572" y="273" text-anchor="middle" class="m t-ink">cpu6</text><path d="M572 250 L550 186" class="s-line" stroke-width="1.5" fill="none"/><rect x="602" y="250" width="40" height="36" rx="6" class="f-ok s-line"/><text x="622" y="273" text-anchor="middle" class="m t-ink">cpu7</text><path d="M622 250 L550 186" class="s-line" stroke-width="1.5" fill="none"/><text x="14" y="312" class="t t-mute">Only the CPU that clears the LAST bit in a leaf touches the root: contention drops from N CPUs to N/16 leaves. Default leaf fanout 16.</text></svg></div><figcaption><b>Figure 3.</b> Eight CPUs, two leaf nodes and a root: quiescent-state reports combine as they climb.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<p>Reports climb the combining tree. After the grace period, each CPU's callbacks advance through four segments:</p>
+<figure class="fig fig-own" id="fig-segcb"><div class="fig-svg" role="img" aria-label="One CPU’s callback list, cut into four segments by grace-period progress."><svg viewBox="0 0 760 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="rcu_segcblist: four segments of one callback list"><style>.t{font:13px system-ui,sans-serif}.tb{font:700 13px system-ui,sans-serif}.m{font:12px ui-monospace,monospace}</style><rect x="20" y="80" width="192" height="54" rx="8" class="f-ok s-line" opacity=".85"/><rect x="30" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="68" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="106" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="144" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><text x="26" y="70" class="tb t-ink">DONE</text><text x="26" y="158" class="t t-mute">gp done, ready to run</text><rect x="226" y="80" width="154" height="54" rx="8" class="f-acc s-line" opacity=".85"/><rect x="236" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="274" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="312" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><text x="232" y="70" class="tb t-ink">WAIT</text><text x="232" y="158" class="t t-mute">waiting for current GP</text><rect x="394" y="80" width="154" height="54" rx="8" class="f-acc2 s-line" opacity=".85"/><rect x="404" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="442" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="480" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><text x="400" y="70" class="tb t-ink">NEXT_READY</text><text x="400" y="158" class="t t-mute">waits for next GP</text><rect x="562" y="80" width="116" height="54" rx="8" class="f-code s-line" opacity=".85"/><rect x="572" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><rect x="610" y="96" width="28" height="22" rx="4" class="f-bg s-ink"/><text x="568" y="70" class="tb t-ink">NEXT</text><text x="568" y="158" class="t t-mute">just enqueued by call_rcu()</text><text x="20" y="30" class="tb t-ink">One singly linked list per CPU, cut into 4 segments by tail pointers</text><text x="20" y="200" class="m t-mute">each segment carries its own gp_seq[], so CPUs can disagree on which GP is "current"</text><text x="20" y="226" class="t t-mute">call_rcu() appends at NEXT. rcu_do_batch() pops from DONE, at most blimit callbacks (or 3 ms) at a time.</text></svg></div><figcaption><b>Figure 4.</b> One CPU’s callback list, cut into four segments by grace-period progress.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<p><code>rcu_do_batch()</code> then extracts the DONE segment and runs callbacks, throttled (see §8).</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-math" data-id="math">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="14" width="40" height="72" rx="4" class="f-code s-line"/><rect x="60" y="14" width="40" height="72" rx="4" class="f-code s-line"/><rect x="106" y="14" width="40" height="72" rx="4" class="f-code s-line"/><rect x="18" y="62" width="32" height="20" rx="2" class="f-acc"/><rect x="64" y="62" width="32" height="20" rx="2" class="f-acc"/><rect x="110" y="30" width="32" height="52" rx="2" class="f-acc2"/></svg></div>
+<div class="card-body"><div class="kicker">§6 · The math</div><h2>No equations, but one invariant and a wrap-safe counter</h2>
+<div class="brief"><p>The guarantee is an ordering rule: a reader that began before the grace period cannot end after it. Grace-period numbers are a counter whose low 2 bits hold phase, compared with wrap-safe arithmetic.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-math">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-math"><div class="deep-inner"><div class="deep-content">
+<p>There's little algebra here. Two ideas carry the weight.</p>
+<h3>The guarantee as an ordering rule</h3>
+<div class="eq">For any read-side critical section <i>R</i> and any grace period <i>G</i>:<br>
+&nbsp;&nbsp;either <i>R</i> ends before <i>G</i> ends,<br>
+&nbsp;&nbsp;or <i>R</i> begins after <i>G</i> begins.<br>
+<small>→ in plain terms: a reader and a grace period can't straddle each other. If a reader started before the wait began, it has finished by the time the wait returns. (That's the kernel docs' formulation of the RCU guarantee, in my words.)</small></div>
+<p>The updater uses it like this: unlink the node, run <i>G</i>, free. Any reader that could have seen the node began before the unlink, and therefore before <i>G</i> began, so it ends before <i>G</i> ends.</p>
+<h3>Grace-period numbers that survive wraparound</h3>
+<p>Each <code>rcu_node</code> and <code>rcu_data</code> carries a <code>gp_seq</code>. Its low 2 bits hold the phase (idle, or a grace period in progress), the rest is a counter. The docs note that if the low 2 bits are zero, RCU believes that CPU idle. CPUs in dyntick-idle can lag arbitrarily behind and catch up when they wake. Comparing two such counters needs wrap-safe arithmetic, not plain <code>&lt;</code>.</p>
+<div class="eq">ULONG_CMP_LT(a, b) &nbsp;≡&nbsp; (ULONG_MAX / 2) &lt; (a − b)<br>
+<small>→ in plain terms: subtract in unsigned arithmetic and ask whether the result is in the "negative half" of the number line. It stays correct after the counter wraps, as long as the two values are less than half the range apart. (The kernel macro I recall; I didn't re-open its definition this run.)</small></div>
+<h3>Callback pacing</h3>
+<p>From <code>rcu_do_batch()</code> in the source:</p>
+<div class="eq">bl = max(blimit, pending &gt;&gt; rcu_divisor)<br>
+<small>→ in plain terms: invoke at least <code>blimit</code> (default 10) callbacks per batch, but if the DONE queue is long, run <code>pending / 2<sup>7</sup></code> (the default divisor is 7), i.e. about 0.8% of the backlog. Backlog grows, batch grows.</small></div>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-why" data-id="why">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M20 70 L60 70 L60 30 L100 30 L140 30" class="s-ok" stroke-width="3" fill="none"/><circle cx="60" cy="50" r="5" class="f-ok"/></svg></div>
+<div class="card-body"><div class="kicker">§7 · Why it works</div><h2>Non-blocking readers make “this CPU switched” prove “no old reader here”</h2>
+<div class="brief"><p>Pull out any piece and it breaks: readers that can sleep, publication without a release store, a free before the wait, or an updater without its own lock.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-why">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-why"><div class="deep-inner"><div class="deep-content">
+<p><b>Core insight:</b> in classic RCU a read section can't block. So if a CPU context-switches, goes idle or returns to user mode, it can't be inside a section that began earlier. One cheap, local observation per CPU stands in for tracking each reader.</p>
+<h3>Ablations</h3>
+<ul>
+<li><b>Let readers sleep.</b> A context switch no longer proves anything. That is why SRCU exists, with explicit per-reader accounting.</li>
+<li><b>Replace <code>rcu_assign_pointer()</code> with a plain store.</b> A reader can see the new pointer before the new node's fields. It reads garbage.</li>
+<li><b>Free right after unlinking.</b> Readers that began earlier use freed memory. The toy simulator (§13) shows how many readers that is.</li>
+<li><b>Skip the updater lock.</b> Two updaters can unlink and free the same node.</li>
+<li><b>Drop the combining tree.</b> Correct, but every CPU contends on one mask. It doesn't scale.</li>
+<li><b>Skip the memory-barrier steps in the tree.</b> The source orders <code>rcu_node</code> lock critical sections with <code>smp_mb__after_unlock_lock()</code> so a CPU that sees the grace period end also sees everything that happened before it.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-knobs" data-id="knobs">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><line x1="20" y1="22" x2="20" y2="78" class="s-line" stroke-width="3"/><circle cx="20" cy="34" r="7" class="f-acc"/><line x1="66" y1="22" x2="66" y2="78" class="s-line" stroke-width="3"/><circle cx="66" cy="50" r="7" class="f-acc"/><line x1="112" y1="22" x2="112" y2="78" class="s-line" stroke-width="3"/><circle cx="112" cy="66" r="7" class="f-acc"/></svg></div>
+<div class="card-body"><div class="kicker">§8 · Knobs &amp; alternatives</div><h2>Batch size, FQS timing, expedited, lazy, and other reclaim schemes</h2>
+<div class="guess" data-g="blimit" data-kind="choice" data-ans="1"><p class="g-q"><span class="g-tag">Guess first</span> By default, how many ready callbacks does a CPU invoke per batch when its queue is short?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">1</button><button class="g-opt" type="button" data-k="1">10</button><button class="g-opt" type="button" data-k="2">100</button><button class="g-opt" type="button" data-k="3">All of them</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>10</b> (DEFAULT_RCU_BLIMIT in the source I read). It grows with the backlog and jumps to 10,000 under a flood.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>Default batch limit <b>10</b> callbacks, 3 ms cap. Expedited grace periods trade CPU for latency. Lazy RCU trades latency for power. Alternatives: reader-writer locks, hazard pointers, epochs, SRCU.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-knobs">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-knobs"><div class="deep-inner"><div class="deep-content">
+<h3>Knobs</h3>
+<table>
+<tr><th>Knob</th><th>Default (source I read)</th><th>Effect</th></tr>
+<tr><td><code>blimit</code></td><td>10 (1000 with strict-GP debug)</td><td>Callbacks per batch when the queue is short.</td></tr>
+<tr><td><code>rcu_divisor</code></td><td>7</td><td>Batch grows to <code>pending &gt;&gt; 7</code> when that exceeds blimit.</td></tr>
+<tr><td><code>rcu_resched_ns</code></td><td>3 ms</td><td>Time cap per batch (checked when the limit exceeds 100); clamped 1 ms–1 s.</td></tr>
+<tr><td><code>qhimark</code> / <code>qlowmark</code></td><td>10,000 / 100</td><td>Above the high mark the kernel kicks the GP and uses a max blimit of 10,000; back to normal below the low mark.</td></tr>
+<tr><td><code>jiffies_till_first_fqs</code>, <code>_next_fqs</code></td><td>a few jiffies, scaled at boot</td><td>How long the GP kthread sleeps before scanning for holdouts, then between scans.</td></tr>
+<tr><td><code>CONFIG_RCU_FANOUT_LEAF</code></td><td>16</td><td>CPUs per leaf rcu_node.</td></tr>
+<tr><td><code>CONFIG_RCU_CPU_STALL_TIMEOUT</code></td><td>kernel config</td><td>How long before a stall warning.</td></tr>
+</table>
+<div class="guess" data-g="blimit" data-kind="choice" data-ans="1"><p class="g-q"><span class="g-tag">Guess first</span> By default, how many ready callbacks does a CPU invoke per batch when its queue is short?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">1</button><button class="g-opt" type="button" data-k="1">10</button><button class="g-opt" type="button" data-k="2">100</button><button class="g-opt" type="button" data-k="3">All of them</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>10</b> (DEFAULT_RCU_BLIMIT in the source I read). It grows with the backlog and jumps to 10,000 under a flood.</p></div></div></div>
+<h3>Variants of the wait</h3>
+<ul>
+<li><b>Expedited</b> (<code>synchronize_rcu_expedited()</code>): the docs say it spends tens of microseconds of extra CPU to cut grace-period latency from milliseconds to tens of microseconds. <code>synchronize_rcu()</code> picks it when <code>rcu_gp_is_expedited()</code>.</li>
+<li><b>Lazy</b> (<code>CONFIG_RCU_LAZY</code>): batches <code>call_rcu()</code> callbacks for roughly 10 s on <code>rcu_nocbs</code> CPUs to let idle CPUs sleep. Fernandes' patch reported 5–10% idle power savings. <code>call_rcu_hurry()</code> opts out.</li>
+<li><b>Poll-based</b>: <code>get_state_synchronize_rcu()</code> / <code>start_poll_synchronize_rcu()</code> let you ask later whether a grace period has passed without blocking.</li>
+</ul>
+<h3>Alternatives</h3>
+<table>
+<tr><th>Scheme</th><th>Read cost</th><th>Stalled reader</th></tr>
+<tr><td>Reader-writer lock</td><td>Writes the lock word</td><td>Blocks writers</td></tr>
+<tr><td>Reference count</td><td>Two atomics</td><td>Pins one object</td></tr>
+<tr><td>RCU / epoch</td><td>≈ none</td><td>Blocks <i>all</i> reclamation</td></tr>
+<tr><td>Hazard pointers</td><td>Store + barrier per protected pointer</td><td>Pins only what it announced</td></tr>
+</table>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-breaks" data-id="breaks">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M10 70 L40 70 L40 24 L50 24 L50 70 L84 70 L84 24 L94 24 L94 70 L150 70" class="s-bad" stroke-width="2.5" fill="none"/><text x="14" y="90" class="t-mute" font-size="10">stall</text></svg></div>
+<div class="card-body"><div class="kicker">§9 · Where it breaks</div><h2>One stuck CPU blocks every free, and callbacks can flood</h2>
+<div class="guess" data-g="stall" data-kind="choice" data-ans="2"><p class="g-q"><span class="g-tag">Guess first</span> One CPU spins 30 s in a non-preemptible kernel loop. What does that block?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">Only that CPU’s tasks</button><button class="g-opt" type="button" data-k="1">Only RCU readers</button><button class="g-opt" type="button" data-k="2">Every grace period system-wide</button><button class="g-opt" type="button" data-k="3">Nothing</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>Every grace period.</b> That CPU owes a quiescent state, so no free queued behind a new grace period can complete anywhere.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>A CPU that never reaches a quiescent state stalls the grace period for everyone. Callback floods trigger forced quiescent states. Modules must <code>rcu_barrier()</code> before unload.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-breaks">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-breaks"><div class="deep-inner"><div class="deep-content">
+<div class="guess" data-g="stall" data-kind="choice" data-ans="2"><p class="g-q"><span class="g-tag">Guess first</span> One CPU spins 30 s in a non-preemptible kernel loop. What does that block?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">Only that CPU’s tasks</button><button class="g-opt" type="button" data-k="1">Only RCU readers</button><button class="g-opt" type="button" data-k="2">Every grace period system-wide</button><button class="g-opt" type="button" data-k="3">Nothing</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>Every grace period.</b> That CPU owes a quiescent state, so no free queued behind a new grace period can complete anywhere.</p></div></div></div>
+<h3>Stalls</h3>
+<p>The kernel docs list what makes a CPU stall a grace period: a CPU looping in a read-side section; looping with interrupts, preemption or bottom halves disabled; non-preemptible loops with no <code>cond_resched()</code>; or a slow console. A warning is printed after <code>CONFIG_RCU_CPU_STALL_TIMEOUT</code>. The source's <code>rcu_momentary_eqs()</code> and <code>cond_resched_tasks_rcu_qs()</code> exist to let long-running kernel loops report a quiescent state without leaving the loop.</p>
+<h3>Callback floods</h3>
+<p>Every <code>call_rcu()</code> holds memory until its grace period ends. If callbacks arrive faster than batches run, the backlog grows. In <code>call_rcu_core()</code>, once the queue exceeds the count at the last force-quiescent-state check by <code>qhimark</code>, the kernel starts or kicks a grace period and raises that CPU's <code>blimit</code> to 10,000.</p>
+<div class="callout flag">An agent claimed that floods cause OOM in practice and gave typical latency numbers; I found no source, so I don't state any.</div>
+<h3>Module unload</h3>
+<p><code>synchronize_rcu()</code> doesn't wait for queued callbacks. A module that posted callbacks must stop posting (cancel timers first), then call <code>rcu_barrier()</code> before unloading. <code>rcu_barrier()</code> also doesn't wait for <code>kfree_rcu()</code> frees.</p>
+<h3>Misconceptions</h3>
+<div class="callout mis"><b>"After <code>rcu_read_unlock()</code> the pointer is still fine for a moment."</b> It isn't. The grace period can end the instant you leave the section.</div>
+<div class="callout mis"><b>"RCU readers see the latest data."</b> They see the version that was current when they loaded the pointer, possibly one that has since been replaced.</div>
+<h3>Real-time</h3>
+<p>Preemptible RCU lets a read section be preempted. A preempted reader blocks the grace period, so PREEMPT_RT kernels use priority boosting to get it running again.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-wild" data-id="wild">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="12" y="20" width="40" height="26" rx="4" class="f-acc"/><rect x="60" y="20" width="40" height="26" rx="4" class="f-acc2"/><rect x="108" y="20" width="40" height="26" rx="4" class="f-ok"/><rect x="12" y="54" width="136" height="26" rx="4" class="f-code s-line"/></svg></div>
+<div class="card-body"><div class="kicker">§10 · In the wild</div><h2>Tree RCU, preemptible RCU, NOCB, SRCU and Tasks RCU</h2>
+<div class="brief"><p>Linux ships several flavours under one idea: a combining tree for scale, preemptible readers for real-time, offloaded callbacks, SRCU for sleepable readers.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-wild">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-wild"><div class="deep-inner"><div class="deep-content">
+<div class="grid">
+<div class="gc"><b>Tree RCU</b><br>The default for SMP. A combining tree of <code>rcu_node</code>s: leaf fanout 16, extra levels added at boot. 64 leaves × 16 = 1,024 CPUs in one two-level tree. <code>-&gt;qsmask</code> tracks children still owing a quiescent state; <code>-&gt;expmask</code> is the same for expedited grace periods.</div>
+<div class="gc"><b>Preemptible RCU</b><br>Read sections may be preempted. Readers that were preempted inside a section are queued on the leaf node and hold up the grace period.</div>
+<div class="gc"><b>NOCB (offloaded callbacks)</b><br><code>rcu_nocbs</code> CPUs hand callback processing to kthreads, keeping callback work off the CPU. This is also where lazy batching applies.</div>
+<div class="gc"><b>SRCU</b><br>Sleepable readers, scoped to one <code>srcu_struct</code>. In <code>srcutree.c</code> the structure starts in a small state and transitions to a "big" per-CPU layout under contention (<code>SRCU_SIZE_SMALL → BIG</code>).</div>
+<div class="gc"><b>Tasks RCU</b><br>Waits for tasks to pass voluntary context switches. Lives in <code>tasks.h</code>.</div>
+<div class="gc"><b>Tiny RCU</b><br>For single-CPU non-preemptible builds (<code>tiny.c</code>); <code>synchronize_rcu()</code> there can return at once.</div>
+</div>
+<h3>Per-CPU state</h3>
+<p>Each CPU has an <code>rcu_data</code> with a pointer to its leaf (<code>-&gt;mynode</code>), a bitmask for its slot (<code>-&gt;grpmask</code>), its view of the grace-period number (<code>-&gt;gp_seq</code>, <code>-&gt;gp_seq_needed</code>), and flags (<code>cpu_no_qs</code>, <code>core_needs_qs</code>). Its callbacks live in an <code>rcu_segcblist</code> with four segments, each with its own <code>gp_seq</code>, so CPUs can disagree about what "the current grace period" is.</p>
+<h3>Deviations from the textbook</h3>
+<ul>
+<li>Textbook RCU has one global grace period. Tree RCU runs one at a time but lets each CPU lag and catch up (dyntick-idle CPUs especially).</li>
+<li>Idle CPUs aren't asked anything: they're already in an extended quiescent state.</li>
+<li>The GP kthread is a real thread (<code>rcu_gp_kthread</code>), bound with <code>rcu_bind_gp_kthread()</code>.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Research edge</div>
+<article class="card rv" id="c-frontier" data-id="frontier">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M14 80 H146" class="s-mute" stroke-width="2"/><circle cx="26" cy="80" r="5" class="f-acc"/><line x1="26" y1="80" x2="26" y2="60" class="s-acc" stroke-width="2"/><circle cx="56" cy="80" r="5" class="f-acc"/><line x1="56" y1="80" x2="56" y2="52" class="s-acc" stroke-width="2"/><circle cx="86" cy="80" r="5" class="f-acc"/><line x1="86" y1="80" x2="86" y2="44" class="s-acc" stroke-width="2"/><circle cx="116" cy="80" r="5" class="f-acc"/><line x1="116" y1="80" x2="116" y2="36" class="s-acc" stroke-width="2"/><circle cx="146" cy="80" r="5" class="f-acc"/><line x1="146" y1="80" x2="146" y2="28" class="s-acc" stroke-width="2"/></svg></div>
+<div class="card-body"><div class="kicker">§11 · Frontier</div><h2>Hazard pointers return to the kernel, and lazy RCU saves power</h2>
+<div class="brief"><p>Lazy RCU batches callbacks for power. A 2026 proposal adds hazard pointers beside RCU. Verified formal proofs and lazy-preempt work show active ground. Some claims here are flagged unverified.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-frontier">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-frontier"><div class="deep-inner"><div class="deep-content">
+<p>RCU itself is mature. The active work is at its edges: power, preemption, formal proof, and a competing reclamation scheme. Status of each claim is stated plainly.</p>
+<table>
+<tr><th>Work</th><th>What</th><th>Status</th></tr>
+<tr><td><b>Lazy RCU</b> (Fernandes; mainline commit <code>3cb278e73be5</code>, stable backport posted Feb 2025)</td><td><code>CONFIG_RCU_LAZY</code> batches callbacks on nocb CPUs for ~10 s so idle CPUs can sleep; 5–10% idle-power savings reported in the patch. <code>call_rcu_hurry()</code> escapes it. <code>kfree_rcu_mightsleep()</code> was added when single-argument <code>kfree_rcu()</code> was removed.</td><td>Verified in patch and source</td></tr>
+<tr><td><b>Hazard pointers for the kernel</b> (Desnoyers, McKenney; <a href="https://lwn.net/Articles/1084015/" target="_blank" rel="noopener">LWN 1084015</a>, 2026)</td><td>A proposal to add hazard pointers beside RCU for cases where a stalled reader must not block all frees.</td><td>Seen on LWN; proposal, not merged as far as I know</td></tr>
+<tr><td><b>Lazy preemption prep</b> (Boqun Feng; <a href="https://lwn.net/Articles/1011770/" target="_blank" rel="noopener">LWN 1011770</a>, for 6.15)</td><td>RCU changes preparing for lazy-preempt scheduling.</td><td>Verified on LWN</td></tr>
+<tr><td><b>vCPU preemption and asymmetric barriers</b> (<a href="https://lwn.net/Articles/988638/" target="_blank" rel="noopener">LWN 988638</a>)</td><td>When a virtual CPU is preempted by the hypervisor, schemes that rely on a cheap reader and an expensive reclaimer can misjudge who has run.</td><td>Discussion, seen on LWN</td></tr>
+<tr><td><b>PLDI 2025</b>, "Verifying General-Purpose RCU for Reclamation in Relaxed Memory Separation Logic" (DOI 10.1145/3729246)</td><td>A mechanised proof in Iris.</td><td><span class="mini">Metadata only; I couldn't read the paper</span></td></tr>
+<tr><td><b>HP-BRCU, EpochPOP</b></td><td>Hybrids of hazard pointers and epoch schemes, claimed to bound memory while keeping reads cheap.</td><td><span class="mini">Authors' claims; unverified</span></td></tr>
+<tr><td><b>kvfree_rcu rework RFCs</b> (2026)</td><td>Proposals to restructure free batching.</td><td><span class="mini">Merge status unknown</span></td></tr>
+</table>
+<div class="callout flag"><b>Caveat:</b> the research agent also returned several CVE identifiers for RCU-adjacent bugs. I couldn't confirm any of them, so none are cited.</div>
+<h3>The thread running through it</h3>
+<p>Epoch-style and RCU reclamation are fast but a single stalled reader blocks every free. Hazard pointers bound memory but cost the reader a store and a barrier per pointer. Most of the new proposals try to sit between those two points.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-open" data-id="open">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M60 60 C60 30 100 30 100 52 C100 66 80 64 80 74" class="s-mute" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="80" cy="88" r="4" class="f-warn"/></svg></div>
+<div class="card-body"><div class="kicker">§11b · Open problems</div><h2>What stays unsolved</h2>
+<div class="brief"><p>Fast reclamation versus bounded memory when a reader stalls. Callback floods under memory pressure. Making reclamation safe for virtualised CPUs. Proving general-purpose RCU correct on weak memory.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-open">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-open"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><b>Speed versus bounded memory.</b> RCU makes reads free but lets one stalled reader block all reclamation. Hazard pointers bound memory and charge every read. A scheme with both properties and no extra reader cost isn't established; the hybrids I found were not independently verified.</li>
+<li><b>Callback floods under memory pressure.</b> The kernel's defence is to kick the grace period and raise <code>blimit</code>, but nothing makes a grace period end faster if a CPU won't report. Why it's hard: the grace period is only as fast as the slowest CPU.</li>
+<li><b>Power versus latency.</b> Lazy RCU saves idle power by delaying frees about 10 s; <code>call_rcu_hurry()</code> exists because some callers can't wait. Where the default belongs depends on the workload.</li>
+<li><b>Virtualised CPUs.</b> A preempted vCPU looks like a running one, which breaks assumptions that cheap reader-side tricks depend on (LWN 988638).</li>
+<li><b>Proof on weak memory.</b> A mechanised proof for relaxed memory models reportedly exists (PLDI 2025) but I haven't read it.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-lineage" data-id="lineage">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M14 70 L146 30" class="s-line" stroke-width="2"/><circle cx="20" cy="68" r="6" class="f-acc"/><circle cx="50" cy="60" r="6" class="f-acc"/><circle cx="80" cy="52" r="6" class="f-acc"/><circle cx="110" cy="44" r="6" class="f-acc"/><circle cx="140" cy="36" r="6" class="f-acc"/></svg></div>
+<div class="card-body"><div class="kicker">§12 · Lineage</div><h2>From DYNIX/ptx to Tree RCU</h2>
+<div class="brief"><p>Early read-mostly schemes → Linux RCU (2002) → preemptible RCU → Tree RCU for big machines → lazy and no-CB variants.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-lineage">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-lineage"><div class="deep-inner"><div class="deep-content">
+<div class="callout flag">I did not research the early history this run. The sequence below is from background knowledge; dates and names are not verified here.</div>
+<ol>
+<li><b>Read-mostly deferred-free schemes</b> in early parallel Unix kernels (the "wait until all CPUs have switched" idea).</li>
+<li><b>Linux RCU</b>, merged in the early 2000s, built around quiescent states and the kernel's non-preemptible readers.</li>
+<li><b>Preemptible RCU</b> for real-time kernels, where readers can be preempted.</li>
+<li><b>Tree RCU</b> to scale to large CPU counts with a combining tree (the version documented and read in this dive).</li>
+<li><b>Expedited, NOCB and lazy variants</b> trading latency, CPU and power.</li>
+<li><b>Hazard-pointer proposals and formal proofs</b> in the 2025–2026 work in §11.</li>
+</ol>
+<p>The deeper lineage is a continuous one: deferred reclamation in lock-free algorithms (epoch-based reclamation, hazard pointers) and RCU are cousins, and recent work is explicitly bringing them together.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Practice &amp; self-test</div>
+<article class="card rv" id="c-hands" data-id="hands">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="12" y="14" width="136" height="72" rx="5" class="f-code s-line"/><path d="M22 30 H62 M22 44 H90 M22 58 H50" class="s-ok" stroke-width="3" stroke-linecap="round"/><rect x="100" y="56" width="8" height="12" class="f-acc blink"/></svg></div>
+<div class="card-body"><div class="kicker">§13 · Hands-on</div><h2>Simulate a grace period in 30 seconds</h2>
+<div class="brief"><p><code>python3 rcu_sim.py</code> shows grace-period length tracking the longest old reader, and a use-after-free appearing the moment you free early.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-hands">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-hands"><div class="deep-inner"><div class="deep-content">
+<p>No kernel needed. <code>rcu_sim.py</code> (in this folder) models only the rule that matters: after an unlink, the wait ends when every CPU has passed a quiescent state. A CPU inside a read section reports when it ends; any other CPU reports at its next scheduler event, up to one 1 ms tick away.</p>
+<pre><code>python3 rcu_sim.py</code></pre>
+<p>Output from my run:</p>
+<pre><code> cpus  read_us  GP mean us  GP p99 us  old readers at unlink
+    1       10         477        987                   0.05
+    1      500         495       1947                   0.71
+   16       10         940        999                   0.76
+   16      500        1537       3544                  11.37
+  256       10         996       1000                  12.16
+  256      500        2892       4745                 182.83</code></pre>
+<h3>What to notice</h3>
+<ul>
+<li><b>Grace period ≈ the slowest CPU.</b> More CPUs push the mean toward the worst case. At 256 CPUs with short reads it sits at the tick period, about 1 ms.</li>
+<li><b>Long readers stretch it.</b> Going from 10 µs to 500 µs reads at 256 CPUs roughly triples the mean.</li>
+<li><b>The last column is the point.</b> Freeing at the unlink instant would hit that many live readers per update. At 16 CPUs with 500 µs reads: 11. Each is a use-after-free.</li>
+</ul>
+<h3>Caveats</h3>
+<p>This is a toy: the tick and idle behaviour are simplified (real idle CPUs are already quiescent and aren't waited for), the numbers are invented model parameters, not kernel measurements. Try changing <code>tick_us</code> to 4000 (a 250 Hz tick) and see the grace period follow it.</p>
+<h3>To see the real thing</h3>
+<p>On a Linux box, <code>cat /sys/kernel/debug/rcu/rcu_data</code> (needs debugfs and a kernel built with it) shows per-CPU grace-period state. I didn't run this here.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-quiz" data-id="quiz">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="80" cy="50" r="32" class="f-none s-line" stroke-width="6"/><path d="M80 18 A32 32 0 0 1 112 50" class="f-none s-ok" stroke-width="6" fill="none"/><text x="73" y="58" class="t-ink" font-size="24">?</text></svg></div>
+<div class="card-body"><div class="kicker">§14 · Question ladder</div><h2>Test yourself</h2>
+<div class="brief"><p>20 questions from mechanism to open research. Reveal, then mark ✓ or ✗.</p><p class="score" id="quiz-score"></p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-quiz">Go deeper <span class="chev">▸</span> <small>5 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-quiz"><div class="deep-inner"><div class="deep-content">
+<p class="mini">Answer in your head first, then reveal and mark yourself honestly. Marks are saved in this browser and feed the progress ring.</p><p><button class="btn" id="reveal-all" type="button" aria-pressed="false">Reveal all answers</button> <button class="btn" id="quiz-reset" type="button">Reset marks</button></p><div class="qgroup">Mechanism</div>
+<div class="q" data-i="0"><div class="qq">1. What exactly does a grace period wait for?</div><div class="qa"><div><p>Every read-side critical section that was already running when the wait began. Sections that start later do not delay it.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-onel">→ related card</a></div></div>
+<div class="q" data-i="1"><div class="qq">2. How does Tree RCU learn that a CPU is quiescent without asking it?</div><div class="qa"><div><p>The CPU notices its own quiescent state (context switch, idle, user mode) and sets its bit off in its leaf rcu_node’s qsmask. Only the CPU that clears the last bit in a leaf reports upward. Holdouts are found by the GP kthread’s force-quiescent-state scan.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-mech">→ related card</a></div></div>
+<div class="q" data-i="2"><div class="qq">3. Name the four segments of the per-CPU callback list in order.</div><div class="qa"><div><p>DONE, WAIT, NEXT_READY, NEXT. call_rcu() appends at NEXT; callbacks in DONE are ready to run.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-wild">→ related card</a></div></div>
+<div class="q" data-i="3"><div class="qq">4. What does rcu_do_batch() cap, and by how much by default?</div><div class="qa"><div><p>Callbacks per call: blimit defaults to 10, rising with the backlog (pending >> rcu_divisor, divisor 7). When the limit exceeds 100 it also stops after about 3 ms (rcu_resched_ns).</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-knobs">→ related card</a></div></div>
+<div class="qgroup">Why</div>
+<div class="q" data-i="4"><div class="qq">5. Why can classic RCU readers not block?</div><div class="qa"><div><p>The proof that a context switch means “no old reader here” depends on readers never being switched out inside a section. If a reader could sleep, a context switch would prove nothing.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="5"><div class="qq">6. Why does the update use rcu_assign_pointer() and not a plain store?</div><div class="qa"><div><p>It is a store-release: it orders the initialisation of the new node before the pointer becomes visible. A reader that sees the pointer sees an initialised node.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="6"><div class="qq">7. Why a combining tree instead of one global bitmask?</div><div class="qa"><div><p>One mask would be a single contended cache line updated by every CPU each grace period. With leaf fanout 16, only one CPU per leaf ever touches the parent.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-wild">→ related card</a></div></div>
+<div class="qgroup">Counterfactual</div>
+<div class="q" data-i="7"><div class="qq">8. What breaks if call_rcu() callbacks ran immediately on enqueue?</div><div class="qa"><div><p>You are back to freeing while old readers may still hold the node: a use-after-free.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-problem">→ related card</a></div></div>
+<div class="q" data-i="8"><div class="qq">9. What if the updater skips its own lock because readers are lock-free?</div><div class="qa"><div><p>Two updaters can both unlink and both free the same node, or lose each other’s update. RCU only coordinates readers with updaters, not updaters with each other.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-onel">→ related card</a></div></div>
+<div class="q" data-i="9"><div class="qq">10. What if the kernel were non-preemptible and single-CPU?</div><div class="qa"><div><p>synchronize_rcu() can be vacuous: with one online CPU and no preemption, the caller running is itself proof no reader is active (the rcu_blocking_is_gp() path in the source).</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-mech">→ related card</a></div></div>
+<div class="qgroup">Adversarial</div>
+<div class="q" data-i="10"><div class="qq">11. How could someone stall every grace period in the system?</div><div class="qa"><div><p>Keep one CPU in a read section or a non-preemptible loop with no quiescent state. The grace period cannot finish, deferred frees pile up, and an RCU stall warning appears.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="q" data-i="11"><div class="qq">12. How can a flood of call_rcu() hurt, and what does the kernel do?</div><div class="qa"><div><p>Callbacks pile up behind slow grace periods and hold memory. When the queue exceeds the last-FQS count by qhimark (10,000) the kernel kicks the grace period and raises blimit to 10,000.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="q" data-i="12"><div class="qq">13. A module posts call_rcu() callbacks, then unloads. What goes wrong?</div><div class="qa"><div><p>The callback code lives in the unloaded module. Stop posting (cancel timers first), then call rcu_barrier() before unloading. synchronize_rcu() does not wait for queued callbacks.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="qgroup">Connection</div>
+<div class="q" data-i="13"><div class="qq">14. How is a grace period like a barrier, and how is it not?</div><div class="qa"><div><p>It is a global ordering point, which is why the docs call it “smp_mb() on steroids”. But no CPU ever blocks at it except the updater.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="14"><div class="qq">15. How do hazard pointers differ from RCU for reclamation?</div><div class="qa"><div><p>A reader publishes the exact pointer it is using. Reclaimers scan those announcements and free everything else. Memory stays bounded when a reader stalls, but each read costs a store and a barrier.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-frontier">→ related card</a></div></div>
+<div class="q" data-i="15"><div class="qq">16. What does SRCU change?</div><div class="qa"><div><p>Readers may sleep, so “context switch” no longer proves quiescence. Readers increment per-CPU counters tied to a given srcu_struct, and the grace period waits for those counters to balance.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-wild">→ related card</a></div></div>
+<div class="qgroup">Open</div>
+<div class="q" data-i="16"><div class="qq">17. Can one scheme give RCU-speed reads and bounded memory under stalled readers?</div><div class="qa"><div><p>Contested. Hybrid proposals exist, but the claims I found were not independently verified.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-open">→ related card</a></div></div>
+<div class="q" data-i="17"><div class="qq">18. Can lazy callback batching and real-time latency coexist?</div><div class="qa"><div><p>Lazy RCU uses roughly 10 s batching on nocb CPUs and call_rcu_hurry() as an escape. Where the right default sits is workload-dependent.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-frontier">→ related card</a></div></div>
+<div class="q" data-i="18"><div class="qq">19. What does it take to verify RCU on weak memory?</div><div class="qa"><div><p>A proof that the ordering rule holds on relaxed hardware models. A PLDI 2025 paper reports one in Iris separation logic; I only saw its metadata.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-open">→ related card</a></div></div>
+<div class="q" data-i="19"><div class="qq">20. Should kfree_rcu() batching move out of the core and into the allocator?</div><div class="qa"><div><p>Active design question; a 2026 RFC series exists but I could not confirm its merge status.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-frontier">→ related card</a></div></div>
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Further</div>
+<article class="card rv" id="c-next" data-id="next">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="14" y="30" width="38" height="40" rx="5" class="f-panel s-line"/><rect x="62" y="30" width="38" height="40" rx="5" class="f-panel s-line"/><rect x="110" y="30" width="38" height="40" rx="5" class="f-panel s-line"/><path d="M52 50 H62 M100 50 H110" class="s-acc" stroke-width="2"/></svg></div>
+<div class="card-body"><div class="kicker">§15 · Go deeper next</div><h2>Three dives that build on this</h2>
+<div class="brief"><p>Hazard pointers · the Linux memory model and <code>smp_mb__after_unlock_lock()</code> · SRCU and Tasks RCU.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-next">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-next"><div class="deep-inner"><div class="deep-content">
+<ol>
+<li><b>Hazard pointers</b>: how announcing a pointer bounds memory, and what each read costs.</li>
+<li><b>The Linux kernel memory model</b>: why <code>smp_mb__after_unlock_lock()</code> and store-release are enough to make a grace period an ordering point.</li>
+<li><b>SRCU and Tasks RCU</b>: the sleepable-reader and voluntary-switch variants, and how their grace periods differ.</li>
+</ol>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-sources" data-id="sources">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="30" y="14" width="100" height="14" rx="3" class="f-code s-line"/><rect x="30" y="38" width="100" height="14" rx="3" class="f-code s-line"/><rect x="30" y="62" width="100" height="14" rx="3" class="f-code s-line"/></svg></div>
+<div class="card-body"><div class="kicker">Sources</div><h2>Docs, code and papers</h2>
+<div class="brief"><p>Kernel docs, the kernel source I read at a pinned commit, LWN, plus a list of claims I could not verify.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-sources">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-sources"><div class="deep-inner"><div class="deep-content">
+<h3>Code and docs</h3>
+<ul>
+<li><a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">Kernel docs: What is RCU?</a></li>
+<li><a href="https://docs.kernel.org/RCU/Design/Data-Structures/Data-Structures.html" target="_blank" rel="noopener">Kernel docs: RCU data structures (rcu_node tree, rcu_data, segcblist)</a></li>
+<li><a href="https://docs.kernel.org/RCU/stallwarn.html" target="_blank" rel="noopener">Kernel docs: RCU CPU stall warnings</a></li>
+<li>Linux source read locally: <code>kernel/rcu/tree.c</code> (<code>rcu_gp_kthread</code>, <code>rcu_gp_fqs_loop</code>, <code>rcu_do_batch</code>, <code>call_rcu_core</code>, <code>synchronize_rcu</code>, <code>rcu_momentary_eqs</code>), <code>tree.h</code>, <code>srcutree.c</code>. Shallow sparse clone of mainline, HEAD <code>58161ea</code>, Oct 2026.</li>
+</ul>
+<h3>Articles</h3>
+<ul>
+<li><a href="https://lwn.net/Articles/1084015/" target="_blank" rel="noopener">LWN 1084015: hazard pointers proposal</a></li>
+<li><a href="https://lwn.net/Articles/1011770/" target="_blank" rel="noopener">LWN 1011770: RCU for lazy preemption</a></li>
+<li><a href="https://lwn.net/Articles/988638/" target="_blank" rel="noopener">LWN 988638: vCPU preemption and asymmetric barriers</a></li>
+</ul>
+<h3>Papers</h3>
+<ul>
+<li>PLDI 2025, "Verifying General-Purpose RCU for Reclamation in Relaxed Memory Separation Logic", <a href="https://doi.org/10.1145/3729246" target="_blank" rel="noopener">DOI 10.1145/3729246</a> (metadata only).</li>
+</ul>
+<h3>Not verified</h3>
+<ul>
+<li>HP-BRCU and EpochPOP claims; the 2026 kvfree_rcu RFCs' merge status; CVE IDs returned by a research agent; any typical <code>synchronize_rcu()</code> millisecond latency; which subsystems use RCU; the early history in §12; the exact <code>ULONG_CMP_LT</code> definition.</li>
+<li>Kernel documentation figures were not embedded because no open license is stated. All figures here are original diagrams.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+</main>
+
+<script type="application/json" id="rh-data">{"slug": "2026-10-17-rcu-grace-periods", "cards": ["plain", "ctx", "world", "onel", "problem", "model", "mech", "math", "why", "knobs", "breaks", "wild", "frontier", "open", "lineage", "hands", "quiz", "next", "sources"], "questions": 20}</script>
+<script>
+/* rabbithole dive template runtime — cards, progress, quiz, motion. Shared by every dive page. */
+(function () {
+  var root = document.documentElement;
+  root.classList.add('js');
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (s, el) { return (el || document).querySelector(s); };
+  var $$ = function (s, el) { return [].slice.call((el || document).querySelectorAll(s)); };
+
+  // ---- storage (never required: page works without it) ----
+  function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  // ---- theme ----
+  var theme = load('rh:theme', null);
+  if (theme) root.setAttribute('data-theme', theme);
+  var tb = $('#theme');
+  if (tb) tb.onclick = function () {
+    var dark = root.getAttribute('data-theme') ? root.getAttribute('data-theme') === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches;
+    theme = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', theme); save('rh:theme', theme);
+  };
+
+  // ---- copy buttons ----
+  $$('pre').forEach(function (p) {
+    var c = p.querySelector('code'); if (!c) return;
+    var b = document.createElement('button'); b.className = 'copy'; b.type = 'button'; b.textContent = 'Copy';
+    b.onclick = function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(c.innerText) : Promise.reject())
+        .then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Select + copy'; });
+      setTimeout(function () { b.textContent = 'Copy'; }, 1400);
+    };
+    p.appendChild(b);
+  });
+
+  // ---- SVG stroke draw-in: normalise path length ----
+  $$('.draw').forEach(function (e) { e.setAttribute('pathLength', '1'); });
+
+  // ---- hero layers: stagger intro, parallax ----
+  var layers = $$('.hero-art .layer');
+  layers.forEach(function (g, i) { g.style.setProperty('--i', i); });
+  var bar = $('.topbar');
+  var ticking = false;
+  function onScroll() {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(function () {
+      var y = window.scrollY;
+      if (bar) bar.classList.toggle('scrolled', y > 40);
+      // parallax measured from the hero's own position (a cold open may sit above it)
+      var art = layers.length && layers[0].closest('.hero-art');
+      var rel = art ? Math.min(700, Math.max(0, -art.getBoundingClientRect().top)) : 0;
+      if (!reduce) layers.forEach(function (g) {
+        g.style.translate = '0 ' + (rel * (+g.getAttribute('data-depth') || 0)).toFixed(1) + 'px';
+      });
+      ticking = false;
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  var heroArt = $('.hero-art');
+  if (heroArt) requestAnimationFrame(function () { requestAnimationFrame(function () { heroArt.classList.add('in-view'); }); });
+
+  // ---- ASCII hero: scramble then resolve ----
+  var ascii = $('.hero-art .ascii-hero');
+  if (ascii && !reduce) {
+    var target = ascii.textContent, glyphs = '01#*+=-:.<>/\\|[]{}', t0 = performance.now();
+    (function frame(now) {
+      var k = Math.min(1, (now - t0) / 1400), out = '';
+      for (var i = 0; i < target.length; i++) {
+        var ch = target[i];
+        out += (ch === '\n' || ch === ' ' || Math.random() < k * 1.15) ? ch : glyphs[(Math.random() * glyphs.length) | 0];
+      }
+      ascii.textContent = out;
+      if (k < 1) requestAnimationFrame(frame); else ascii.textContent = target;
+    })(t0);
+  }
+
+  // ---- stat count-up ----
+  function countUp(el) {
+    var m = /^(\d+(?:\.\d+)?)(.*)$/.exec(el.textContent.trim());
+    if (!m || reduce) return;
+    if (el.dataset.counted) return; el.dataset.counted = 1;
+    var final = el.textContent, end = parseFloat(m[1]), dec = (m[1].split('.')[1] || '').length, rest = m[2], t0 = performance.now();
+    (function f() {
+      var k = Math.min(1, Math.max(0, (performance.now() - t0) / 900)), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = k < 1 ? (end * e).toFixed(dec) + rest : final;
+      if (k < 1) requestAnimationFrame(f);
+    })();
+    setTimeout(function () { el.textContent = final; }, 1200); // rAF can stall in background tabs
+  }
+
+  // ---- reveal on scroll ----
+  var cardsSeen = {};
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var t = e.target;
+        if (t.classList.contains('card')) t.classList.toggle('in-view', e.isIntersecting);
+        if (!e.isIntersecting) return;
+        if (t.classList.contains('rv') && !t.classList.contains('in')) {
+          t.classList.add('in');
+          if (t.classList.contains('stat')) countUp($('.v', t));
+        }
+        if (t.matches && t.matches('svg') ) t.classList.add('in-view');
+      });
+    }, { rootMargin: '0px 0px -8% 0px' });
+    $$('.rv, .card, .deep-content svg, .card-vis svg').forEach(function (e) { io.observe(e); });
+  } else {
+    $$('.rv').forEach(function (e) { e.classList.add('in'); });
+    $$('.card, svg').forEach(function (e) { e.classList.add('in-view'); });
+  }
+
+  // ---- figure lightbox ----
+  var figs = $$('.fig-zoom');
+  if (figs.length) {
+    var lb = document.createElement('div'); lb.className = 'lightbox'; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-modal', 'true');
+    lb.innerHTML = '<button type="button">Close ✕</button><img alt=""><p></p>';
+    document.body.appendChild(lb);
+    var lastFocus = null;
+    var close = function () { lb.classList.remove('on'); if (lastFocus) lastFocus.focus(); };
+    figs.forEach(function (b) {
+      b.onclick = function () {
+        var img = $('img', b), cap = b.parentNode.querySelector('figcaption');
+        $('img', lb).src = img.src; $('img', lb).alt = img.alt; $('p', lb).innerHTML = cap ? cap.innerHTML : '';
+        lastFocus = b; lb.classList.add('on'); $('button', lb).focus();
+      };
+    });
+    lb.onclick = function (e) { if (e.target === lb || e.target.tagName === 'BUTTON' || e.target.tagName === 'IMG') close(); };
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lb.classList.contains('on')) close(); });
+  }
+
+  // ---- cold open: lines arrive one at a time ----
+  $$('.cold-inner > *').filter(function (e) { return !/^(STYLE|SCRIPT)$/.test(e.tagName); }).forEach(function (e, i) { e.style.setProperty('--i', i); });
+
+  // ---- scrolly: the sticky figure shows the state of the step being read ----
+  $$('.scrolly').forEach(function (sc) {
+    var steps = $$('.step', sc), fig = $('.scrolly-fig', sc), cur = -1;
+    var els = $$('[data-in],[data-out],[data-hl]', fig).map(function (e) {
+      var hl = (e.getAttribute('data-hl') || '').split(/[\s,]+/).filter(Boolean).map(Number);
+      return { e: e, a: +e.getAttribute('data-in') || 0, b: +e.getAttribute('data-out') || Infinity, hl: hl };
+    });
+    steps.forEach(function (st, i) { if (!$('.n', st)) { var n = document.createElement('span'); n.className = 'n'; n.textContent = (i + 1) + ' / ' + steps.length; st.insertBefore(n, st.firstChild); } });
+    function show(k) {
+      if (k === cur) return; cur = k; var s = k + 1;
+      fig.setAttribute('data-step', s);
+      steps.forEach(function (st, i) { st.classList.toggle('on', i === k); });
+      els.forEach(function (o) {
+        o.e.classList.toggle('sv-off', !(s >= o.a && s < o.b));
+        o.e.classList.toggle('sv-hl', o.hl.indexOf(s) >= 0);
+      });
+    }
+    function pick() {
+      var line = innerHeight * (innerWidth <= 760 ? 0.72 : 0.55), k = 0;
+      steps.forEach(function (st, i) { if (st.getBoundingClientRect().top < line) k = i; });
+      show(k);
+    }
+    var t = false;
+    window.addEventListener('scroll', function () { if (t) return; t = true; requestAnimationFrame(function () { t = false; pick(); }); }, { passive: true });
+    window.addEventListener('resize', pick);
+    show(0);
+  });
+
+  // ---- page data + progress ----
+  var dataEl = $('#rh-data'); if (!dataEl) return;
+  var D = JSON.parse(dataEl.textContent);
+  var KEY = 'rh:p:' + D.slug;
+  var P = load(KEY, {}); P.got = P.got || {}; P.q = P.q || {}; P.g = P.g || {}; P.seen = P.seen || Date.now();
+  var cards = $$('article.card');
+  var qs = $$('.q[data-i]');
+  var guesses = $$('.guess[data-g]');
+
+  function status(gotN, yesN) {
+    var nc = cards.length, nq = qs.length;
+    if (gotN === nc && (nq === 0 || yesN / nq >= 0.8)) return 'understood';
+    if (gotN >= Math.ceil(nc / 2)) return 'skimmed';
+    return 'started';
+  }
+  function refresh() {
+    var gotN = cards.filter(function (c) { return P.got[c.dataset.id]; }).length;
+    var yesN = qs.filter(function (q) { return P.q[q.dataset.i] === 'y'; }).length;
+    var ansN = qs.filter(function (q) { return P.q[q.dataset.i]; }).length;
+    var pct = Math.round(100 * (gotN + yesN) / Math.max(1, cards.length + qs.length));
+    var st = status(gotN, yesN);
+    P.pct = pct; P.status = st; save(KEY, P);
+    var fg = $('.ring .r-fg'); if (fg) fg.style.strokeDashoffset = (1 - pct / 100).toFixed(3);
+    var rp = $('#ring-pct'); if (rp) rp.textContent = pct + '%';
+    $$('[data-status]').forEach(function (b) { b.dataset.s = st; b.textContent = st[0].toUpperCase() + st.slice(1); });
+    var sc = $('#quiz-score'); if (sc) sc.textContent = ansN ? (yesN + ' / ' + qs.length + ' known') : qs.length + ' questions';
+    $$('.dots a').forEach(function (a) { a.classList.toggle('got', !!P.got[a.dataset.id]); });
+    var gids = guesses.map(function (g) { return g.dataset.g; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    var gDone = gids.filter(function (g) { return P.g[g] && !P.g[g].skip; }), gOk = gDone.filter(function (g) { return P.g[g].ok; });
+    $$('.g-score').forEach(function (e) { e.hidden = !gDone.length; e.textContent = '· guesses: ' + gOk.length + ' / ' + gDone.length + ' right'; });
+  }
+
+  // ---- guess first: commit, then reveal ----
+  function fmt(v, u) { return (Math.round(v * 100) / 100) + u; }
+  guesses.forEach(function (g) {
+    var id = g.dataset.g, kind = g.dataset.kind, card = g.closest('article.card'), verdict = $('.g-verdict', g);
+    function finish(rec, animate) {
+      g.classList.add('done');
+      if (card) card.classList.remove('gated');
+      if (kind === 'choice') {
+        var ans = +g.dataset.ans;
+        $$('.g-opt', g).forEach(function (b) {
+          b.disabled = true; var k = +b.dataset.k;
+          if (k === ans) b.classList.add('right'); else if (k === rec.v) b.classList.add('pick');
+        });
+        verdict.textContent = rec.skip ? 'Answer:' : rec.ok ? 'Right.' : 'Not quite.';
+      } else {
+        var lo = +g.dataset.lo, hi = +g.dataset.hi, mn = +g.dataset.min, mx = +g.dataset.max, u = g.dataset.unit || '';
+        var pos = function (v) { return (100 * (v - mn) / (mx - mn)).toFixed(2) + '%'; };
+        var band = $('.g-band', g); band.style.left = pos(lo); band.style.width = 'calc(' + pos(hi) + ' - ' + pos(lo) + ')';
+        var you = $('.g-you', g);
+        if (rec.skip) { you.style.display = 'none'; verdict.textContent = 'Answer: ' + (lo === hi ? fmt(lo, u) : fmt(lo, u) + '–' + fmt(hi, u)) + '.'; }
+        else {
+          you.style.left = pos(rec.v);
+          var off = rec.v < lo ? lo - rec.v : rec.v > hi ? rec.v - hi : 0;
+          var truth = lo === hi ? fmt(lo, u) : fmt(lo, u) + '–' + fmt(hi, u);
+          verdict.textContent = 'You said ' + fmt(rec.v, u) + '. Real: ' + truth + '. ' +
+            (off === 0 ? 'Spot on.' : rec.ok ? 'Close.' : 'Off by ' + fmt(off, u) + (rec.v > hi ? ', too high.' : ', too low.'));
+          $('output', g).textContent = fmt(rec.v, u);
+        }
+      }
+      verdict.className = 'g-verdict' + (rec.skip ? '' : rec.ok ? ' ok' : ' no');
+      if (animate) document.dispatchEvent(new CustomEvent('rh:guess', { detail: { id: id, ok: rec.ok } }));
+    }
+    function commit(rec) { if (P.g[id]) return; P.g[id] = rec; finish(rec, true); refresh(); }
+    if (kind === 'choice') {
+      $$('.g-opt', g).forEach(function (b) { b.onclick = function () { var v = +b.dataset.k; commit({ v: v, ok: v === +g.dataset.ans }); }; });
+    } else {
+      var inp = $('input', g), out = $('output', g), u = g.dataset.unit || '';
+      inp.oninput = function () { out.textContent = fmt(+inp.value, u); };
+      $('.g-lock', g).onclick = function () {
+        var v = +inp.value, lo = +g.dataset.lo, hi = +g.dataset.hi, tol = +g.dataset.tol;
+        commit({ v: v, ok: v >= lo - tol && v <= hi + tol });
+      };
+    }
+    if (card) { var sk = $('.g-skip', card); if (sk) sk.onclick = function () { commit({ skip: 1, ok: false }); }; }
+    if (P.g[id]) finish(P.g[id], false); else if (card) card.classList.add('gated');
+  });
+
+  // ---- cards: expand / collapse / got-it ----
+  function setOpen(card, open, scroll) {
+    card.classList.toggle('open', open);
+    clearTimeout(card._st); card.classList.remove('settled');
+    if (open) card._st = setTimeout(function () { card.classList.add('settled'); }, 500);
+    var btn = $('.deeper', card), deep = $('.deep', card);
+    btn.setAttribute('aria-expanded', open);
+    if (open) deep.removeAttribute('inert'); else deep.setAttribute('inert', '');
+    if (!open && scroll) {
+      var top = card.getBoundingClientRect().top;
+      if (top < 0) card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+  cards.forEach(function (card) {
+    var id = card.dataset.id;
+    $('.deeper', card).onclick = function () { setOpen(card, !card.classList.contains('open'), true); };
+    var col = $('.collapse', card); if (col) col.onclick = function () { setOpen(card, false, true); };
+    var cb = $('.got input', card);
+    cb.checked = !!P.got[id];
+    cb.onchange = function () { if (cb.checked) P.got[id] = 1; else delete P.got[id]; refresh(); };
+    setOpen(card, card.hasAttribute('data-open'), false);
+  });
+
+  // expand-all ("deep mode")
+  var ea = $('#expand-all');
+  if (ea) {
+    var setAll = function (on) {
+      ea.setAttribute('aria-pressed', on); $('.lbl', ea).textContent = on ? 'Collapse all' : 'Expand all';
+      cards.forEach(function (c) { setOpen(c, on, false); }); save('rh:deep', on);
+    };
+    ea.onclick = function () { setAll(ea.getAttribute('aria-pressed') !== 'true'); };
+    if (load('rh:deep', false)) setAll(true);
+  }
+
+  // deep links: #c-<id> or #<anchor inside a card> opens it
+  function openFromHash() {
+    var h = decodeURIComponent(location.hash.slice(1)); if (!h) return;
+    var el = document.getElementById(h); if (!el) return;
+    var card = el.closest('article.card');
+    if (card && !card.classList.contains('open')) { setOpen(card, true, false); setTimeout(function () { el.scrollIntoView(); }, 480); }
+  }
+  window.addEventListener('hashchange', openFromHash); openFromHash();
+
+  // ---- quiz ----
+  qs.forEach(function (q) {
+    var i = q.dataset.i;
+    var show = $('.qshow', q), y = $('.qbtn.y', q), n = $('.qbtn.n', q);
+    function paint() {
+      var r = P.q[i] || '';
+      q.dataset.r = r; y.setAttribute('aria-pressed', r === 'y'); n.setAttribute('aria-pressed', r === 'n');
+    }
+    show.onclick = function () { var s = q.classList.toggle('show'); show.textContent = s ? 'Hide answer' : 'Show answer'; show.setAttribute('aria-expanded', s); };
+    y.onclick = function () { P.q[i] = P.q[i] === 'y' ? '' : 'y'; if (!P.q[i]) delete P.q[i]; paint(); refresh(); };
+    n.onclick = function () { P.q[i] = P.q[i] === 'n' ? '' : 'n'; if (!P.q[i]) delete P.q[i]; paint(); refresh(); };
+    paint();
+  });
+  var ra = $('#reveal-all');
+  if (ra) ra.onclick = function () {
+    var on = ra.getAttribute('aria-pressed') !== 'true'; ra.setAttribute('aria-pressed', on);
+    ra.textContent = on ? 'Hide all answers' : 'Reveal all answers';
+    qs.forEach(function (q) { q.classList.toggle('show', on); var s = $('.qshow', q); s.textContent = on ? 'Hide answer' : 'Show answer'; });
+  };
+  var rs = $('#quiz-reset');
+  if (rs) rs.onclick = function () { P.q = {}; qs.forEach(function (q) { q.dataset.r = ''; $$('.qbtn', q).forEach(function (b) { b.setAttribute('aria-pressed', false); }); }); refresh(); };
+
+  // ---- side dots: current card ----
+  var dots = $$('.dots a');
+  if (dots.length && 'IntersectionObserver' in window) {
+    var map = {}; dots.forEach(function (a) { map[a.dataset.id] = a; });
+    var dio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        dots.forEach(function (a) { a.classList.remove('on'); });
+        var a = map[e.target.dataset.id]; if (a) a.classList.add('on');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    cards.forEach(function (c) { dio.observe(c); });
+  }
+
+  refresh();
+})();
+
+</script>
+</body>
+</html>

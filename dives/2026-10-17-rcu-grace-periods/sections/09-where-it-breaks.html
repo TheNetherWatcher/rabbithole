@@ -1,0 +1,13 @@
+<div data-guess="stall"></div>
+<h3>Stalls</h3>
+<p>The kernel docs list what makes a CPU stall a grace period: a CPU looping in a read-side section; looping with interrupts, preemption or bottom halves disabled; non-preemptible loops with no <code>cond_resched()</code>; or a slow console. A warning is printed after <code>CONFIG_RCU_CPU_STALL_TIMEOUT</code>. The source's <code>rcu_momentary_eqs()</code> and <code>cond_resched_tasks_rcu_qs()</code> exist to let long-running kernel loops report a quiescent state without leaving the loop.</p>
+<h3>Callback floods</h3>
+<p>Every <code>call_rcu()</code> holds memory until its grace period ends. If callbacks arrive faster than batches run, the backlog grows. In <code>call_rcu_core()</code>, once the queue exceeds the count at the last force-quiescent-state check by <code>qhimark</code>, the kernel starts or kicks a grace period and raises that CPU's <code>blimit</code> to 10,000.</p>
+<div class="callout flag">An agent claimed that floods cause OOM in practice and gave typical latency numbers; I found no source, so I don't state any.</div>
+<h3>Module unload</h3>
+<p><code>synchronize_rcu()</code> doesn't wait for queued callbacks. A module that posted callbacks must stop posting (cancel timers first), then call <code>rcu_barrier()</code> before unloading. <code>rcu_barrier()</code> also doesn't wait for <code>kfree_rcu()</code> frees.</p>
+<h3>Misconceptions</h3>
+<div class="callout mis"><b>"After <code>rcu_read_unlock()</code> the pointer is still fine for a moment."</b> It isn't. The grace period can end the instant you leave the section.</div>
+<div class="callout mis"><b>"RCU readers see the latest data."</b> They see the version that was current when they loaded the pointer, possibly one that has since been replaced.</div>
+<h3>Real-time</h3>
+<p>Preemptible RCU lets a read section be preempted. A preempted reader blocks the grace period, so PREEMPT_RT kernels use priority boosting to get it running again.</p>

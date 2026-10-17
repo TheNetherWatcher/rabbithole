@@ -1,0 +1,20 @@
+<p>No kernel needed. <code>rcu_sim.py</code> (in this folder) models only the rule that matters: after an unlink, the wait ends when every CPU has passed a quiescent state. A CPU inside a read section reports when it ends; any other CPU reports at its next scheduler event, up to one 1 ms tick away.</p>
+<pre><code>python3 rcu_sim.py</code></pre>
+<p>Output from my run:</p>
+<pre><code> cpus  read_us  GP mean us  GP p99 us  old readers at unlink
+    1       10         477        987                   0.05
+    1      500         495       1947                   0.71
+   16       10         940        999                   0.76
+   16      500        1537       3544                  11.37
+  256       10         996       1000                  12.16
+  256      500        2892       4745                 182.83</code></pre>
+<h3>What to notice</h3>
+<ul>
+<li><b>Grace period ≈ the slowest CPU.</b> More CPUs push the mean toward the worst case. At 256 CPUs with short reads it sits at the tick period, about 1 ms.</li>
+<li><b>Long readers stretch it.</b> Going from 10 µs to 500 µs reads at 256 CPUs roughly triples the mean.</li>
+<li><b>The last column is the point.</b> Freeing at the unlink instant would hit that many live readers per update. At 16 CPUs with 500 µs reads: 11. Each is a use-after-free.</li>
+</ul>
+<h3>Caveats</h3>
+<p>This is a toy: the tick and idle behaviour are simplified (real idle CPUs are already quiescent and aren't waited for), the numbers are invented model parameters, not kernel measurements. Try changing <code>tick_us</code> to 4000 (a 250 Hz tick) and see the grace period follow it.</p>
+<h3>To see the real thing</h3>
+<p>On a Linux box, <code>cat /sys/kernel/debug/rcu/rcu_data</code> (needs debugfs and a kernel built with it) shows per-CPU grace-period state. I didn't run this here.</p>

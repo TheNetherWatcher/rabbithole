@@ -1,0 +1,22 @@
+<h3>Code and docs</h3>
+<ul>
+<li><a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">Kernel docs: What is RCU?</a></li>
+<li><a href="https://docs.kernel.org/RCU/Design/Data-Structures/Data-Structures.html" target="_blank" rel="noopener">Kernel docs: RCU data structures (rcu_node tree, rcu_data, segcblist)</a></li>
+<li><a href="https://docs.kernel.org/RCU/stallwarn.html" target="_blank" rel="noopener">Kernel docs: RCU CPU stall warnings</a></li>
+<li>Linux source read locally: <code>kernel/rcu/tree.c</code> (<code>rcu_gp_kthread</code>, <code>rcu_gp_fqs_loop</code>, <code>rcu_do_batch</code>, <code>call_rcu_core</code>, <code>synchronize_rcu</code>, <code>rcu_momentary_eqs</code>), <code>tree.h</code>, <code>srcutree.c</code>. Shallow sparse clone of mainline, HEAD <code>58161ea</code>, Oct 2026.</li>
+</ul>
+<h3>Articles</h3>
+<ul>
+<li><a href="https://lwn.net/Articles/1084015/" target="_blank" rel="noopener">LWN 1084015: hazard pointers proposal</a></li>
+<li><a href="https://lwn.net/Articles/1011770/" target="_blank" rel="noopener">LWN 1011770: RCU for lazy preemption</a></li>
+<li><a href="https://lwn.net/Articles/988638/" target="_blank" rel="noopener">LWN 988638: vCPU preemption and asymmetric barriers</a></li>
+</ul>
+<h3>Papers</h3>
+<ul>
+<li>PLDI 2025, "Verifying General-Purpose RCU for Reclamation in Relaxed Memory Separation Logic", <a href="https://doi.org/10.1145/3729246" target="_blank" rel="noopener">DOI 10.1145/3729246</a> (metadata only).</li>
+</ul>
+<h3>Not verified</h3>
+<ul>
+<li>HP-BRCU and EpochPOP claims; the 2026 kvfree_rcu RFCs' merge status; CVE IDs returned by a research agent; any typical <code>synchronize_rcu()</code> millisecond latency; which subsystems use RCU; the early history in §12; the exact <code>ULONG_CMP_LT</code> definition.</li>
+<li>Kernel documentation figures were not embedded because no open license is stated. All figures here are original diagrams.</li>
+</ul>

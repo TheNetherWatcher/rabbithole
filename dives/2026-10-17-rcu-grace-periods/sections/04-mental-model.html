@@ -1,0 +1,8 @@
+<p>Think of a bus depot. A bus (the grace period) can't be cleaned out until every passenger who boarded <em>before</em> the old route closed has stepped off. Passengers who board after the route change take the new route and never matter.</p>
+<h3>Where the analogy breaks</h3>
+<ul>
+<li><b>Nobody counts passengers.</b> RCU never records who is reading. It watches each CPU for a moment that proves the CPU is between sections.</li>
+<li><b>There's no single bus.</b> Different CPUs can be on different grace periods at once: each carries its own sequence number and its own callback segments.</li>
+<li><b>Passengers can't be asked to hurry.</b> A reader that never finishes blocks the grace period for everybody until the kernel complains with a stall warning.</li>
+<li><b>Freeing isn't the end of the bus ride.</b> After the grace period, callbacks still wait their turn in a batch.</li>
+</ul>

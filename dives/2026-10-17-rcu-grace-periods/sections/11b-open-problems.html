@@ -1,0 +1,7 @@
+<ul>
+<li><b>Speed versus bounded memory.</b> RCU makes reads free but lets one stalled reader block all reclamation. Hazard pointers bound memory and charge every read. A scheme with both properties and no extra reader cost isn't established; the hybrids I found were not independently verified.</li>
+<li><b>Callback floods under memory pressure.</b> The kernel's defence is to kick the grace period and raise <code>blimit</code>, but nothing makes a grace period end faster if a CPU won't report. Why it's hard: the grace period is only as fast as the slowest CPU.</li>
+<li><b>Power versus latency.</b> Lazy RCU saves idle power by delaying frees about 10 s; <code>call_rcu_hurry()</code> exists because some callers can't wait. Where the default belongs depends on the workload.</li>
+<li><b>Virtualised CPUs.</b> A preempted vCPU looks like a running one, which breaks assumptions that cheap reader-side tricks depend on (LWN 988638).</li>
+<li><b>Proof on weak memory.</b> A mechanised proof for relaxed memory models reportedly exists (PLDI 2025) but I haven't read it.</li>
+</ul>

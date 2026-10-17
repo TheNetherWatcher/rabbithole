@@ -1,0 +1,26 @@
+<h3>Knobs</h3>
+<table>
+<tr><th>Knob</th><th>Default (source I read)</th><th>Effect</th></tr>
+<tr><td><code>blimit</code></td><td>10 (1000 with strict-GP debug)</td><td>Callbacks per batch when the queue is short.</td></tr>
+<tr><td><code>rcu_divisor</code></td><td>7</td><td>Batch grows to <code>pending &gt;&gt; 7</code> when that exceeds blimit.</td></tr>
+<tr><td><code>rcu_resched_ns</code></td><td>3 ms</td><td>Time cap per batch (checked when the limit exceeds 100); clamped 1 ms–1 s.</td></tr>
+<tr><td><code>qhimark</code> / <code>qlowmark</code></td><td>10,000 / 100</td><td>Above the high mark the kernel kicks the GP and uses a max blimit of 10,000; back to normal below the low mark.</td></tr>
+<tr><td><code>jiffies_till_first_fqs</code>, <code>_next_fqs</code></td><td>a few jiffies, scaled at boot</td><td>How long the GP kthread sleeps before scanning for holdouts, then between scans.</td></tr>
+<tr><td><code>CONFIG_RCU_FANOUT_LEAF</code></td><td>16</td><td>CPUs per leaf rcu_node.</td></tr>
+<tr><td><code>CONFIG_RCU_CPU_STALL_TIMEOUT</code></td><td>kernel config</td><td>How long before a stall warning.</td></tr>
+</table>
+<div data-guess="blimit"></div>
+<h3>Variants of the wait</h3>
+<ul>
+<li><b>Expedited</b> (<code>synchronize_rcu_expedited()</code>): the docs say it spends tens of microseconds of extra CPU to cut grace-period latency from milliseconds to tens of microseconds. <code>synchronize_rcu()</code> picks it when <code>rcu_gp_is_expedited()</code>.</li>
+<li><b>Lazy</b> (<code>CONFIG_RCU_LAZY</code>): batches <code>call_rcu()</code> callbacks for roughly 10 s on <code>rcu_nocbs</code> CPUs to let idle CPUs sleep. Fernandes' patch reported 5–10% idle power savings. <code>call_rcu_hurry()</code> opts out.</li>
+<li><b>Poll-based</b>: <code>get_state_synchronize_rcu()</code> / <code>start_poll_synchronize_rcu()</code> let you ask later whether a grace period has passed without blocking.</li>
+</ul>
+<h3>Alternatives</h3>
+<table>
+<tr><th>Scheme</th><th>Read cost</th><th>Stalled reader</th></tr>
+<tr><td>Reader-writer lock</td><td>Writes the lock word</td><td>Blocks writers</td></tr>
+<tr><td>Reference count</td><td>Two atomics</td><td>Pins one object</td></tr>
+<tr><td>RCU / epoch</td><td>≈ none</td><td>Blocks <i>all</i> reclamation</td></tr>
+<tr><td>Hazard pointers</td><td>Store + barrier per protected pointer</td><td>Pins only what it announced</td></tr>
+</table>

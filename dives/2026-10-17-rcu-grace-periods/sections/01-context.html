@@ -1,0 +1,8 @@
+<ul>
+<li><b>Read-mostly shared data.</b> Structures read far more often than written: lookup tables, lists, hash chains.</li>
+<li><b>Locks cost readers.</b> Even a reader-writer lock makes every reader write the lock word, bouncing a cache line between CPUs.</li>
+<li><b>Use-after-free.</b> Freeing memory another CPU still dereferences. This is the bug RCU exists to prevent.</li>
+<li><b>Context switch, idle, user mode.</b> Scheduler events a CPU goes through anyway. RCU reads them as evidence.</li>
+<li><b>Memory ordering.</b> A store-release makes earlier writes visible before the pointer that exposes them. See the <a href="https://docs.kernel.org/RCU/whatisRCU.html" target="_blank" rel="noopener">kernel's RCU primer</a>.</li>
+<li><b>Preemption.</b> Whether the kernel can switch away from code at any point. It changes what a "quiescent state" can be.</li>
+</ul>

@@ -1,0 +1,69 @@
+<style>
+#mech-w .ln{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}
+#mech-w .nd{border:2px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--code);font:600 13px ui-monospace,monospace}
+#mech-w .nd.old{border-color:var(--warn);background:var(--hl)}
+#mech-w .nd.gone{opacity:.35;text-decoration:line-through}
+#mech-w .nd.freed{border-color:var(--ok);opacity:.5}
+#mech-w .cpu{display:inline-block;margin:3px 6px 3px 0;padding:3px 9px;border-radius:12px;border:1px solid var(--line);font:12px ui-monospace,monospace;background:var(--code)}
+#mech-w .cpu.q{background:var(--plain);border-color:var(--ok)}
+#mech-w .cpu.r{border-color:var(--warn);background:var(--hl)}
+#mech-w .mask{font:13px ui-monospace,monospace;color:var(--accent)}
+</style>
+<p>One concrete update: delete node <code>B</code> from <code>A → B → C</code> on a 4-CPU box where CPU2 is mid-read on B. Step through it.</p>
+<div class="widget" id="mech-w" role="group" aria-label="Grace period step-through">
+<div class="ln" id="mech-list"></div>
+<div id="mech-cpus"></div>
+<div class="mask" id="mech-mask"></div>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<script>
+(function(){
+  var steps=[
+   {l:['A','B','C'],old:1,gone:0,fr:0,c:['r','n','r','n'],m:'',t:'Four CPUs. CPU0 and CPU2 are inside <code>rcu_read_lock()</code> sections that may hold B.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','n','r','n'],m:'',t:'<code>rcu_assign_pointer()</code> unlinks B with one store-release. B is still allocated. New readers can only reach A and C.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','n','r','n'],m:'root qsmask = 0b1111  (all four CPUs owe a quiescent state)',t:'<code>synchronize_rcu()</code> (or the first <code>call_rcu()</code>) wakes the GP kthread. <code>rcu_gp_init()</code> starts a grace period and sets the mask bits.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['r','q','r','q'],m:'qsmask = 0b0101  (CPU1 and CPU3 reported: idle / context switch)',t:'CPU1 and CPU3 hit quiescent states and clear their bits. Combining happens in leaf <code>rcu_node</code> structures first.'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['q','q','r','q'],m:'qsmask = 0b0100  (CPU0 finished its read, switched)',t:'CPU0 leaves its read section and reports. Only CPU2 is left. The GP kthread wakes every few jiffies and scans for holdouts (force-quiescent-state).'},
+   {l:['A','C'],old:0,gone:1,fr:0,c:['q','q','q','q'],m:'root qsmask = 0  → grace period over',t:'CPU2 finishes and reports. The last cleared bit propagates up; the root mask hits zero. <code>rcu_gp_cleanup()</code> advances callbacks.'},
+   {l:['A','C'],old:0,gone:1,fr:1,c:['n','n','n','n'],m:'',t:'<code>synchronize_rcu()</code> returns and the updater calls <code>kfree(B)</code>. Or, with <code>call_rcu()</code>, the callback has moved to the DONE segment and <code>rcu_do_batch()</code> runs it in a batch.'}
+  ], i=0, $=function(x){return document.getElementById(x)};
+  function r(){
+    var s=steps[i],h='';
+    s.l.forEach(function(n,k){h+=(k?'<span>→</span>':'')+'<span class="nd">'+n+'</span>';});
+    if(s.gone||s.fr) h+='<span class="nd '+(s.fr?'freed':'gone old')+'">B'+(s.fr?' (freed)':' (unlinked, still allocated)')+'</span>';
+    $('mech-list').innerHTML=h;
+    var c='';s.c.forEach(function(x,k){c+='<span class="cpu '+(x==='q'?'q':x==='r'?'r':'')+'">cpu'+k+(x==='r'?' in read':x==='q'?' quiescent':'')+'</span>';});
+    $('mech-cpus').innerHTML=c;$('mech-mask').textContent=s.m;
+    $('mech-info').innerHTML=s.t;$('mech-n').textContent=(i+1)+' / '+steps.length;
+    $('mech-prev').disabled=i===0;$('mech-next').disabled=i===steps.length-1;
+  }
+  $('mech-prev').onclick=function(){if(i>0){i--;r();}};
+  $('mech-next').onclick=function(){if(i<steps.length-1){i++;r();}};
+  r();
+})();
+</script>
+<h3>What the source does</h3>
+<p>I read <code>kernel/rcu/tree.c</code> at a recent mainline snapshot. The grace-period kthread is one loop, handling one grace period at a time:</p>
+<pre><code>for (;;) {
+    for (;;) {                       /* wait for a GP request */
+        gp_state = RCU_GP_WAIT_GPS;
+        swait_event_idle_exclusive(gp_wq, gp_flags &amp; RCU_GP_FLAG_INIT);
+        gp_state = RCU_GP_DONE_GPS;
+        if (rcu_gp_init()) break;
+    }
+    rcu_gp_fqs_loop();               /* wait, then force quiescent states */
+    gp_state = RCU_GP_CLEANUP;
+    rcu_gp_cleanup();
+    gp_state = RCU_GP_CLEANED;
+}</code></pre>
+<figure data-fig="gpk"></figure>
+<p>Inside <code>rcu_gp_fqs_loop()</code> the kthread sleeps for <code>jiffies_till_first_fqs</code>, then wakes. It exits when the root's <code>-&gt;qsmask</code> is zero and no preempted readers block the grace period. Otherwise, once the force-quiescent-state time has passed, it calls <code>rcu_gp_fqs()</code> to look for CPUs that haven't reported, then sleeps for <code>jiffies_till_next_fqs</code>. If callbacks are overloaded (<code>cbovld</code>) the sleep is cut to about a third.</p>
+<figure data-fig="tree"></figure>
+<p>Reports climb the combining tree. After the grace period, each CPU's callbacks advance through four segments:</p>
+<figure data-fig="segcb"></figure>
+<p><code>rcu_do_batch()</code> then extracts the DONE segment and runs callbacks, throttled (see §8).</p>

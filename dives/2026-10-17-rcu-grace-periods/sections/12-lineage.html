@@ -1,0 +1,10 @@
+<div class="callout flag">I did not research the early history this run. The sequence below is from background knowledge; dates and names are not verified here.</div>
+<ol>
+<li><b>Read-mostly deferred-free schemes</b> in early parallel Unix kernels (the "wait until all CPUs have switched" idea).</li>
+<li><b>Linux RCU</b>, merged in the early 2000s, built around quiescent states and the kernel's non-preemptible readers.</li>
+<li><b>Preemptible RCU</b> for real-time kernels, where readers can be preempted.</li>
+<li><b>Tree RCU</b> to scale to large CPU counts with a combining tree (the version documented and read in this dive).</li>
+<li><b>Expedited, NOCB and lazy variants</b> trading latency, CPU and power.</li>
+<li><b>Hazard-pointer proposals and formal proofs</b> in the 2025–2026 work in §11.</li>
+</ol>
+<p>The deeper lineage is a continuous one: deferred reclamation in lock-free algorithms (epoch-based reclamation, hazard pointers) and RCU are cousins, and recent work is explicitly bringing them together.</p>

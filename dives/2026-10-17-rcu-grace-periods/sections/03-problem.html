@@ -1,0 +1,10 @@
+<div class="pull"><b>0</b><span>atomic operations or barriers a classic RCU reader executes</span></div>
+<p>Two threads, one pointer. A reader loads <code>p = gp</code> and starts using <code>p-&gt;a</code>. Meanwhile an updater replaces <code>gp</code> and calls <code>kfree(old)</code>. If the reader's load happened first, the reader now reads freed memory. That is a use-after-free.</p>
+<h3>The usual fixes, and what they cost</h3>
+<ul>
+<li><b>A lock around every access.</b> Correct, but each reader writes the lock word. With many CPUs reading, that single cache line bounces between them.</li>
+<li><b>A reference count per object.</b> Each reader increments and decrements it: two atomic operations on a shared line per lookup.</li>
+</ul>
+<p>Both make the common case (a read) pay for the rare case (an update). RCU's constraint: <b>readers must write nothing shared</b>. Then the updater can't see readers at all, so it needs another way to know when no old reader remains. That "another way" is the grace period.</p>
+<div class="callout gotcha"><b>Unverified number I'm leaving out:</b> a research agent found no source for a typical <code>synchronize_rcu()</code> latency in milliseconds. The kernel docs only say expedited grace periods cut it from milliseconds-ish to tens of microseconds at the cost of extra CPU. I model it in the toy simulator rather than quote a figure.</div>
+<figure data-fig="timeline"></figure>
