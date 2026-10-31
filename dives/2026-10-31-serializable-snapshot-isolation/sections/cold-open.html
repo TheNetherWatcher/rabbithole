@@ -1,0 +1,20 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-r{display:grid;grid-template-columns:52px 1fr;gap:8px;align-items:center;margin:6px 0}
+.cv-r b{color:var(--ink)}
+.cv-b{height:22px;border-radius:6px;background:var(--c);width:0;animation:cv-grow 1s var(--ease) forwards;animation-delay:var(--d)}
+.cv-b span{display:block;padding:2px 8px;color:var(--bg);font:700 12px system-ui,sans-serif;white-space:nowrap}
+@keyframes cv-grow{to{width:var(--w)}}
+@media (prefers-reduced-motion:reduce){.cv-b{animation:none;width:var(--w)}}
+</style>
+<p class="cold-line">Two doctors check that someone else is on call, then both go home.</p>
+<p class="cold-line sm">Each check passed. Most databases' <em>snapshot isolation</em> let both changes through, because they touched different rows. Truly serializable mode stops this. Everyone assumes that safety is expensive.</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+  <p><b>Requests per second, RUBiS on PostgreSQL. SSI keeps 97% of snapshot isolation's speed; two-phase locking keeps 48%.</b></p>
+  <div class="cv-r"><b>SI</b><div class="cv-b" style="--w:100%;--c:var(--mute);--d:.1s"><span>435</span></div></div>
+  <div class="cv-r"><b>SSI</b><div class="cv-b" style="--w:97%;--c:var(--accent);--d:.3s"><span>422</span></div></div>
+  <div class="cv-r"><b>2PL</b><div class="cv-b" style="--w:48%;--c:var(--bad);--d:.5s"><span>208</span></div></div>
+</div>

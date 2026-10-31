@@ -1,0 +1,11 @@
+<blockquote>
+<p>"SSI is snapshot isolation plus abort-on-cycle."</p>
+</blockquote>
+<p>What that hides:</p>
+<ol>
+<li><strong>It never builds or searches the full graph.</strong> It looks only for a local pattern (a transaction with an rw edge in <em>and</em> an rw edge out). A theorem says that pattern is in every SI cycle; the converse is false, so some aborts are unnecessary.</li>
+<li><strong>Reads must leave marks that outlive the reader.</strong> A SIREAD lock must persist after the reading transaction commits, until every transaction concurrent with it has finished. That is unlike any normal lock.</li>
+<li><strong>Granularity is a correctness-vs-memory dial.</strong> Tuple locks get promoted to page and relation locks to fit in shared memory; coarser locks mean more false aborts but never fewer true ones.</li>
+<li><strong>Read-only transactions are not automatically safe.</strong> Under SI a pure reader can witness a state no serial order produces (the read-only anomaly), so they need tracking too, unless they run on a provably safe snapshot.</li>
+<li><strong>The application must retry.</strong> SSI moves the cost from "reads block" to "some commits fail with 40001". No retry loop, no serializability.</li>
+</ol>

@@ -1,0 +1,20 @@
+<div data-guess="seqscan"></div>
+<p><strong>False positives you will actually see</strong> (all verified on PostgreSQL 18.4 with <code>write_skew.py</code> in this folder):</p>
+<ul>
+<li>Two transactions touching <strong>disjoint rows</strong> far apart in the index: both commit.</li>
+<li>The same disjoint rows but <strong>on the same btree leaf page</strong>: one gets 40001. The index-scan SIREAD lock is page-granular, and the non-HOT update inserts an index entry into that page. (My explanation of the mechanism; the outcome is measured.)</li>
+<li>Same disjoint rows with a <strong>forced sequential scan</strong>: one gets 40001. A seq scan takes a relation-level SIREAD lock, so any write to the table conflicts.</li>
+</ul>
+<div class="callout gotcha"><b>Gotcha.</b> The planner decides your abort rate. A query that flips from index scan to seq scan (stale statistics, a missing index, a small table) silently goes from tuple locks to a relation lock. The PostgreSQL docs suggest raising <code>max_pred_locks_*</code> and preferring index scans when 40001s spike.</div>
+<p><strong>Other failure modes.</strong></p>
+<ul>
+<li><strong>Hot spots.</strong> Ten transactions doing check-then-insert against the same counter row abort each other repeatedly. SSI turns contention into retries, and retries add load: a direct route into a <a href="../2026-10-03-metastable-failures/" target="_blank" rel="noopener">metastable retry storm</a>.</li>
+<li><strong>Memory pressure.</strong> Long-running serializable transactions keep SIREAD state (theirs and that of every committed overlapping transaction) alive; PostgreSQL summarizes it to <code>pg_serial</code>, which costs precision and I/O.</li>
+<li><strong>"Idle in transaction".</strong> A session that opened a serializable transaction and walked away keeps everyone's SIREAD locks pinned. README-SSI lists guaranteed safe retry as incomplete because it would require aborting such idle transactions.</li>
+<li><strong>Unique-violation surprise.</strong> The docs warn that a unique-key violation can surface where a serial order would have produced a serialization failure if transactions don't check for existence first. Treat it as retryable when it may be concurrency-caused.</li>
+<li><strong>Mixed isolation levels.</strong> SSI only protects transactions running at <code>SERIALIZABLE</code>. One <code>READ COMMITTED</code> writer in the mix is invisible to the tracking, and the invariant can break again.</li>
+<li><strong>Replicas.</strong> Hot-standby replicas could not run <code>SERIALIZABLE</code> queries when SSI landed; read-only transactions on a standby need a safe snapshot the primary doesn't ship. Check your version's docs.</li>
+</ul>
+<p><strong>Implementation bugs are real.</strong> Jepsen's PostgreSQL 12.3 analysis (2020) found <strong>G2-item</strong> anomalies (anti-dependency cycles) under <code>SERIALIZABLE</code>, six in a two-minute run, all involving a freshly inserted row whose conflict was attributed to the wrong transaction. It affected releases back to 9.5 and was fixed in the August 2020 minor releases (<a href="https://jepsen.io/analyses/postgresql-12.3" target="_blank" rel="noopener">Jepsen</a>). Jepsen's MySQL 8.0.34 on AWS RDS analysis (Dec 2023) found G-single and G2-item at <code>SERIALIZABLE</code> in fault-free clusters (<a href="https://jepsen.io/analyses/mysql-8.0.34" target="_blank" rel="noopener">Jepsen</a>).</p>
+<div class="callout mis"><b>Misconception.</b> "Read-only transactions can't cause anomalies under SI." False: Fekete, O'Neil &amp; O'Neil (2004) showed a read-only transaction can observe a state no serial order allows (the batch/report example in §3).</div>
+<div class="callout mis"><b>Misconception.</b> "<code>SELECT ... FOR UPDATE</code> is equivalent to serializable." It fixes the specific rows you lock, not predicates: rows that don't exist yet (phantoms) and checks you forgot to lock stay exposed. Elle reportedly found write skew in TiDB even with <code>FOR UPDATE</code> (<a href="https://arxiv.org/abs/2003.10554" target="_blank" rel="noopener">Kingsbury &amp; Alvaro 2020</a>).</div>

@@ -1,0 +1,11 @@
+<pre><code>1976  Eswaran et al.         two-phase locking, predicate locks
+1995  Berenson et al.        &quot;A Critique of ANSI SQL Isolation Levels&quot;: defines SI, names write skew (A5B)
+1999  Adya (thesis)          generalized isolation via dependency graphs (G0, G1, G2…)
+2004  Fekete, O'Neil, O'Neil read-only transaction anomaly under SI
+2005  Fekete et al. (TODS)   two-consecutive-rw theorem; static &quot;dangerous structure&quot; analysis; TPC-C safe under SI
+2008  Cahill, Röhm, Fekete   SSI: detect the structure at runtime with SIREAD locks (SIGMOD)
+2011  PostgreSQL 9.1         first production SSI (Grittner &amp; Ports)
+2012  Ports &amp; Grittner       VLDB paper: read-only opts, safe snapshots, summarization, &lt; 7% vs SI
+2020  Jepsen / Elle          black-box anomaly checking finds G2-item in PostgreSQL SERIALIZABLE
+2023+ PolySI, Viper, VerIso, VeriStrong, Boomslang, ESSN, TxnSails
+</code></pre>

@@ -1,0 +1,39 @@
+<p><strong>Papers</strong></p>
+<ul>
+<li>Berenson, Bernstein, Gray, Melton, O'Neil, O'Neil. <em>A Critique of ANSI SQL Isolation Levels.</em> SIGMOD 1995. <a href="https://www.cs.umb.edu/~poneil/iso.pdf" target="_blank" rel="noopener">https://www.cs.umb.edu/~poneil/iso.pdf</a> · <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-95-51.pdf" target="_blank" rel="noopener">https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-95-51.pdf</a></li>
+<li>Fekete, Liarokapis, O'Neil, O'Neil, Shasha. <em>Making Snapshot Isolation Serializable.</em> ACM TODS 30(2), 2005. <a href="https://dsf.berkeley.edu/cs286/papers/ssi-tods2005.pdf" target="_blank" rel="noopener">https://dsf.berkeley.edu/cs286/papers/ssi-tods2005.pdf</a> · <a href="https://dl.acm.org/doi/abs/10.1145/1071610.1071615" target="_blank" rel="noopener">https://dl.acm.org/doi/abs/10.1145/1071610.1071615</a></li>
+<li>Cahill, Röhm, Fekete. <em>Serializable Isolation for Snapshot Databases.</em> SIGMOD 2008. <a href="https://dl.acm.org/doi/10.1145/1376616.1376690" target="_blank" rel="noopener">https://dl.acm.org/doi/10.1145/1376616.1376690</a> (not read directly; details via Ports &amp; Grittner)</li>
+<li>Ports, Grittner. <em>Serializable Snapshot Isolation in PostgreSQL.</em> PVLDB 5(12), 2012. <a href="https://arxiv.org/abs/1208.4179" target="_blank" rel="noopener">https://arxiv.org/abs/1208.4179</a></li>
+<li>Kingsbury, Alvaro. <em>Elle: Inferring Isolation Anomalies from Experimental Observations.</em> VLDB 2020. <a href="https://arxiv.org/abs/2003.10554" target="_blank" rel="noopener">https://arxiv.org/abs/2003.10554</a></li>
+<li>Huang et al. <em>Efficient Black-box Checking of Snapshot Isolation in Databases</em> (PolySI). VLDB 2023. <a href="https://arxiv.org/abs/2301.07313" target="_blank" rel="noopener">https://arxiv.org/abs/2301.07313</a></li>
+<li>Ghasemirad et al. <em>VerIso.</em> PVLDB 18(5), 2025. <a href="https://arxiv.org/abs/2503.06284" target="_blank" rel="noopener">https://arxiv.org/abs/2503.06284</a></li>
+<li>Cai et al. <em>VeriStrong.</em> VLDB 2026. <a href="https://arxiv.org/abs/2511.14067" target="_blank" rel="noopener">https://arxiv.org/abs/2511.14067</a></li>
+<li>Zhang, Mu, Tan. <em>Making Transaction Isolation Checking Practical.</em> 2026. <a href="https://arxiv.org/abs/2604.20587" target="_blank" rel="noopener">https://arxiv.org/abs/2604.20587</a></li>
+<li>Kitazawa et al. <em>Extended Serial Safety Net.</em> 2025. <a href="https://arxiv.org/abs/2511.22956" target="_blank" rel="noopener">https://arxiv.org/abs/2511.22956</a></li>
+<li>Zhuang et al. <em>TxnSails.</em> 2025. <a href="https://arxiv.org/abs/2502.00991" target="_blank" rel="noopener">https://arxiv.org/abs/2502.00991</a></li>
+</ul>
+<p><strong>Code &amp; docs</strong></p>
+<ul>
+<li>PostgreSQL docs, Transaction Isolation (13.2.3). <a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">https://www.postgresql.org/docs/current/transaction-iso.html</a></li>
+<li>PostgreSQL 9.1 release notes. <a href="https://www.postgresql.org/docs/9.1/release-9-1.html" target="_blank" rel="noopener">https://www.postgresql.org/docs/9.1/release-9-1.html</a></li>
+<li>README-SSI. <a href="https://github.com/postgres/postgres/blob/master/src/backend/storage/lmgr/README-SSI" target="_blank" rel="noopener">https://github.com/postgres/postgres/blob/master/src/backend/storage/lmgr/README-SSI</a></li>
+<li>predicate.c. <a href="https://github.com/postgres/postgres/blob/master/src/backend/storage/lmgr/predicate.c" target="_blank" rel="noopener">https://github.com/postgres/postgres/blob/master/src/backend/storage/lmgr/predicate.c</a></li>
+<li>CockroachDB transactions. <a href="https://www.cockroachlabs.com/docs/stable/transactions" target="_blank" rel="noopener">https://www.cockroachlabs.com/docs/stable/transactions</a></li>
+<li>FoundationDB developer guide. <a href="https://apple.github.io/foundationdb/developer-guide.html" target="_blank" rel="noopener">https://apple.github.io/foundationdb/developer-guide.html</a></li>
+<li>MySQL InnoDB isolation levels. <a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html" target="_blank" rel="noopener">https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html</a></li>
+<li>TiDB isolation levels. <a href="https://docs.pingcap.com/tidb/stable/transaction-isolation-levels" target="_blank" rel="noopener">https://docs.pingcap.com/tidb/stable/transaction-isolation-levels</a></li>
+<li>YugabyteDB isolation levels. <a href="https://docs.yugabyte.com/preview/architecture/transactions/isolation-levels/" target="_blank" rel="noopener">https://docs.yugabyte.com/preview/architecture/transactions/isolation-levels/</a></li>
+</ul>
+<p><strong>Analyses &amp; articles</strong></p>
+<ul>
+<li>Jepsen, PostgreSQL 12.3. <a href="https://jepsen.io/analyses/postgresql-12.3" target="_blank" rel="noopener">https://jepsen.io/analyses/postgresql-12.3</a></li>
+<li>Jepsen, MySQL 8.0.34. <a href="https://jepsen.io/analyses/mysql-8.0.34" target="_blank" rel="noopener">https://jepsen.io/analyses/mysql-8.0.34</a></li>
+<li>pgsql-hackers SSI benchmark thread (2011). <a href="https://www.postgresql.org/message-id/4E9308380200002500041D03%40gw.wicourts.gov" target="_blank" rel="noopener">https://www.postgresql.org/message-id/4E9308380200002500041D03%40gw.wicourts.gov</a></li>
+</ul>
+<p><strong>Couldn't verify</strong></p>
+<ul>
+<li>Cahill 2008 full text and its own benchmarks (paywalled/blocked; summarized via Ports &amp; Grittner).</li>
+<li>The "up to 40%" abort reduction of cycle testing (PSSI) is quoted from Ports &amp; Grittner, not checked at the source.</li>
+<li>Ports &amp; Grittner's "10–20% CPU overhead for tracking read dependencies" applies to a specific configuration I did not pin down.</li>
+<li>The same-leaf-page explanation for case 4 of the hands-on is my reasoning; the abort itself is measured.</li>
+</ul>

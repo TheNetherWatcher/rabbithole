@@ -1,0 +1,19 @@
+1) REPEATABLE READ (= snapshot isolation in PostgreSQL)
+  A sees 2 on call, B sees 2 on call
+  A COMMIT ok
+  B COMMIT ok
+  night doctors still on call: 0
+2) SERIALIZABLE (= SSI)
+  A sees 2 on call, B sees 2 on call
+  A COMMIT ok
+  B COMMIT -> SQLSTATE 40001: ERROR:  could not serialize access due to read/write dependencies among transactions
+  night doctors still on call: 1
+3) SERIALIZABLE, disjoint rows far apart in the index (day3 vs day1500)
+  A's SIREAD locks: [('SIReadLock', 'page', 1), ('SIReadLock', 'tuple', 1)]
+  outcome: A ok, B ok
+4) SERIALIZABLE, disjoint rows on the same index leaf page (day3 vs day4)
+  A's SIREAD locks: [('SIReadLock', 'page', 1), ('SIReadLock', 'tuple', 1)]
+  outcome: A ok, B 40001
+5) SERIALIZABLE, disjoint rows far apart, forced seq scan (relation SIREAD lock)
+  A's SIREAD locks: [('SIReadLock', 'relation', 1)]
+  outcome: A ok, B 40001

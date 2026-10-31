@@ -1,0 +1,8 @@
+<ul>
+<li><strong>Transaction isolation</strong>: what a transaction may see of concurrent transactions. <em>Serializable</em> means the result equals some one-at-a-time order. (<a href="https://www.cs.umb.edu/~poneil/iso.pdf" target="_blank" rel="noopener">Berenson et al. 1995</a>)</li>
+<li><strong>MVCC</strong>: rows keep multiple versions tagged with the writing transaction id (<code>xmin</code>/<code>xmax</code> in PostgreSQL), so readers read old versions instead of waiting.</li>
+<li><strong>Snapshot isolation (SI)</strong>: each transaction reads from a snapshot taken at its start; two concurrent transactions may not both write the same item (<em>first-committer-wins</em>). (<a href="https://www.cs.umb.edu/~poneil/iso.pdf" target="_blank" rel="noopener">Berenson §4.2</a>)</li>
+<li><strong>Dependency (serialization) graph</strong>: nodes are transactions, edges are ordering constraints implied by conflicting operations; serializable ⇔ no cycle. (<a href="https://dsf.berkeley.edu/cs286/papers/ssi-tods2005.pdf" target="_blank" rel="noopener">Fekete et al. 2005</a>)</li>
+<li><strong>Three edge kinds</strong>: <em>wr</em> (T2 read T1's write), <em>ww</em> (T2 overwrote T1's write), <em>rw-antidependency</em> (T1 read a version that T2 later replaced).</li>
+<li><strong>Two-phase locking (S2PL)</strong>: the classic way to get serializability: readers take shared locks and block writers. Correct, but reads block.</li>
+</ul>

@@ -1,0 +1,59 @@
+<p>One run of the doctors example on PostgreSQL in <code>SERIALIZABLE</code>. Table <code>doctors(id, shift, on_call)</code>, index on <code>shift</code>, rows 1 (Alice) and 2 (Bob), both night shift, both on call.</p>
+<div class="widget" role="group" aria-label="SSI step-through" id="mech-w">
+<b>Step through the doctors run.</b> <span class="mini">SIREAD locks, rw edges and the commit-time check, one event at a time.</span>
+<div id="mech-state" style="margin-top:10px"></div>
+<div class="stepbar"><button class="btn" id="mech-back" type="button">← Back</button><button class="btn" id="mech-next" type="button">Next →</button><span class="info" id="mech-info"></span></div>
+</div>
+<style>
+#mech-w .ms{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#mech-w .mt{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel)}
+#mech-w .mt b{display:block;margin-bottom:4px}
+#mech-w .tag{display:inline-block;font:600 12px var(--mono);padding:1px 6px;border-radius:5px;margin:2px 4px 2px 0;background:var(--code);border:1px solid var(--line)}
+#mech-w .tag.rw{border-color:var(--accent);color:var(--accent)}
+#mech-w .tag.bad{border-color:var(--bad);color:var(--bad)}
+#mech-w .tag.ok{border-color:var(--ok);color:var(--ok)}
+#mech-w .ev{margin:8px 0 0;font-size:14px}
+@media (max-width:520px){#mech-w .ms{grid-template-columns:1fr}}
+</style>
+<script>
+(function(){
+var S=[
+ {e:"T1 (Alice) begins and counts night doctors on call: 2.",a:["SIREAD r1","SIREAD r2","SIREAD idx-page"],b:[],ai:[],bi:[]},
+ {e:"T2 (Bob) begins with its own snapshot and also counts 2.",a:["SIREAD r1","SIREAD r2","SIREAD idx-page"],b:["SIREAD r1","SIREAD r2","SIREAD idx-page"],ai:[],bi:[]},
+ {e:"T1 updates row 1. The write hits T2's SIREAD lock on r1, so PostgreSQL records T2 →rw T1.",a:["SIREAD r1","SIREAD r2","wrote r1"],b:["SIREAD r1","SIREAD r2"],ai:["in: T2"],bi:["out: T1"]},
+ {e:"T2 updates row 2. The write hits T1's SIREAD lock on r2: T1 →rw T2. Both now have an edge in and out. No abort yet.",a:["SIREAD r1","SIREAD r2","wrote r1"],b:["SIREAD r1","SIREAD r2","wrote r2"],ai:["in: T2","out: T2"],bi:["in: T1","out: T1"]},
+ {e:"T1 commits. Nothing in the structure had committed before it, so it succeeds. Its SIREAD locks stay alive while T2 runs.",a:["committed ✓","SIREAD kept"],b:["SIREAD r1","SIREAD r2","wrote r2"],ai:["in: T2","out: T2"],bi:["in: T1","out: T1"],ok:1},
+ {e:"T2 commits. It is a pivot (T1 →rw T2 →rw T1) and its out-side T1 already committed. COMMIT fails: SQLSTATE 40001.",a:["committed ✓"],b:["40001 ✗"],ai:[],bi:["pivot"],ok:1,bad:1},
+ {e:"The app retries T2 with a fresh snapshot that includes T1's write. It counts 1 on call and refuses. The invariant holds.",a:["committed ✓"],b:["retry: count = 1","no update"],ai:[],bi:[],ok:1}
+];
+var i=0,st=document.getElementById('mech-state'),inf=document.getElementById('mech-info');
+function t(x,c){return x.map(function(s){var k=c||(/40001|pivot/.test(s)?'bad':/✓/.test(s)?'ok':'');return '<span class="tag '+k+'">'+s+'</span>';}).join('')}
+function r(){var s=S[i];st.innerHTML='<div class="ms"><div class="mt"><b>T1 · Alice</b>'+t(s.a)+'<div>'+t(s.ai,'rw')+'</div></div><div class="mt"><b>T2 · Bob</b>'+t(s.b)+'<div>'+t(s.bi,'rw')+'</div></div></div><p class="ev">'+s.e+'</p>';inf.textContent='Step '+(i+1)+' / '+S.length;}
+document.getElementById('mech-back').onclick=function(){if(i>0){i--;r();}};
+document.getElementById('mech-next').onclick=function(){if(i<S.length-1){i++;r();}};
+r();
+})();
+</script>
+<pre><code>time  T1 (Alice)                         T2 (Bob)                          SSI bookkeeping
+ t1   BEGIN; snapshot S1                                                   T1 active
+ t2   SELECT count(*) ... night → 2                                        SIREAD(T1): tuple r1, r2 + index leaf page
+ t3                                      BEGIN; snapshot S2                T2 active
+ t4                                      SELECT count(*) ... night → 2     SIREAD(T2): tuple r1, r2 + index leaf page
+ t5   UPDATE ... id=1 (r1 → r1')                                           write hits SIREAD(T2) on r1 → edge T2 →rw T1
+ t6                                      UPDATE ... id=2 (r2 → r2')        write hits SIREAD(T1) on r2 → edge T1 →rw T2
+ t7   COMMIT  ✓                                                            T1 has in(T2) &amp; out(T2); T2 likewise
+ t8                                      COMMIT  ✗ 40001                   T2 = pivot with T1 (=T3) already committed → abort T2
+ t9                                      retry: count → 1, app refuses     invariant holds
+</code></pre>
+<p>Step by step, what the server actually does:</p>
+<ol>
+<li><strong>Read (t2).</strong> The executor's index scan visits the btree leaf page holding <code>'night'</code> and the two heap tuples. <code>PredicateLockPage</code> / <code>PredicateLockTID</code> add SIREAD locks for T1 in a dedicated shared-memory hash table. They block nobody.</li>
+<li><strong>Conflict-in on write (t5).</strong> Before T1 writes a new version of r1, <code>CheckForSerializableConflictIn</code> looks up SIREAD locks on r1 (and on its page and relation, since locks may have been promoted). It finds T2's lock, so it records an rw-antidependency <strong>T2 → T1</strong>: T2 read a version that T1 is replacing, so in any serial order T2 must come before T1.</li>
+<li><strong>Conflict-out on read.</strong> The symmetric case: if T1 had committed its write <em>before</em> T2's read, T2's visibility check would see a newer version it may not read (its <code>xmin</code> is invisible to S2) and record T2 → T1 from the MVCC data alone, no lock needed.</li>
+<li><strong>Second edge (t6).</strong> T2 writes r2, which carries T1's SIREAD lock → <strong>T1 → T2</strong>. Now each transaction has an rw edge in and an rw edge out: a dangerous structure.</li>
+<li><strong>Commit ordering (t7).</strong> PostgreSQL does not abort at t6. A dangerous structure T_in → T_pivot → T_out only matters if T_out commits first. T1 commits; at that instant T1 is T_out for the structure T1 → T2 → T1.</li>
+<li><strong>Abort (t8).</strong> T2 tries to commit. <code>PreCommit_CheckForSerializationFailure</code> sees T2 is a pivot whose T_out (T1) has committed, so T2 fails with SQLSTATE 40001. Victim rule: abort the pivot if it hasn't committed, because a retried pivot gets a new snapshot that includes T1's write and cannot form the same structure.</li>
+<li><strong>Cleanup.</strong> T1's SIREAD locks survive T1's commit until T2 (and every other transaction overlapping T1) finishes. Old committed transactions are summarized into the <code>pg_serial</code> SLRU so memory stays bounded.</li>
+</ol>
+<figure data-fig="dangerous"></figure>
+<div data-guess="victim"></div>

@@ -1,0 +1,7 @@
+<ul>
+<li><strong>False-abort rate vs bookkeeping cost.</strong> The local test aborts structures that never close. Exact cycle detection needs wr/ww edges and graph search on the commit path. Nobody has a scheme that is both near-exact and as cheap as SSI's in a production engine; ESSN and PSSI are points on that curve.</li>
+<li><strong>Distributed SSI.</strong> SIREAD locks are a shared-memory structure. Across shards they become a distributed conflict-tracking problem with clock skew and partial failures; production distributed databases chose OCC or timestamp ordering instead. I found no recent primary source on distributed SSI specifically: treat it as open.</li>
+<li><strong>Predicate locks on indexes.</strong> Page-granular index locks are coarse, and index types without predicate-lock support fall back to whole-index locks. Precise next-key/gap locking without blocking is unsolved in PostgreSQL's design.</li>
+<li><strong>Should <code>SERIALIZABLE</code> be the default?</strong> CockroachDB says yes and pushes retries onto clients. PostgreSQL keeps <code>READ COMMITTED</code>. The argument hinges on whether apps will write retry loops; there is no consensus or good empirical study.</li>
+<li><strong>Trusting the claim.</strong> Jepsen keeps finding "serializable" systems that aren't (PostgreSQL 2020, MySQL/RDS 2023). Black-box checking is NP-hard in general for serializability and SI; VeriStrong and Boomslang push the practical limit, but checkers still need workloads designed to recover version order.</li>
+</ul>

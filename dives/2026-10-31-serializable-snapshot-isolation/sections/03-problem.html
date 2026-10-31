@@ -1,0 +1,33 @@
+<div class="pull"><b>0</b><span>doctors left on call after two "safe" concurrent transactions under snapshot isolation (verified on PostgreSQL 18.4, REPEATABLE READ).</span></div>
+<div data-guess="skew"></div>
+<p>Snapshot isolation forbids <em>dirty reads</em>, <em>non-repeatable reads</em> and <em>lost updates</em>. That is enough to pass the ANSI SQL definition of <code>SERIALIZABLE</code> under a loose reading, which is why Oracle shipped SI under that name. Berenson et al. (1995) showed it is not serializable and named the culprit <strong>A5B, write skew</strong>.</p>
+<p><strong>Write skew, Fekete et al.'s bank version</strong> (TODS 2005, Example 1.2): accounts X = 70, Y = 80, constraint X + Y &gt; 0. T1 and T2 each read both balances, then T1 withdraws 100 from X and T2 withdraws 100 from Y.</p>
+<pre><code>R1(X0,70) R2(X0,70) R1(Y0,80) R2(Y0,80) W1(X1,−30) C1 W2(Y2,−20) C2
+</code></pre>
+<p>Both commit. X + Y = −50. First-committer-wins never fires because the write sets {X} and {Y} are disjoint.</p>
+<figure data-fig="skew"></figure>
+<p><strong>The read-only anomaly</strong> (Fekete, O'Neil, O'Neil 2004; Ports &amp; Grittner's batch version). Tables <code>control(batch)</code> and <code>receipts(batch, amount)</code>. NEW-RECEIPT reads the current batch <em>x</em> and inserts a receipt tagged <em>x</em>. CLOSE-BATCH increments the batch to <em>x+1</em>. REPORT reads the batch (<em>x+1</em>) and totals all receipts of batch <em>x</em>. Interleave: NEW-RECEIPT reads <em>x</em>; CLOSE-BATCH commits <em>x+1</em>; REPORT runs, prints batch <em>x</em> total and commits; NEW-RECEIPT then commits a receipt for <em>x</em>. The printed report is now wrong forever, though NEW-RECEIPT and CLOSE-BATCH alone are serializable (NEW-RECEIPT before CLOSE-BATCH). Adding a transaction that <strong>only reads</strong> created the cycle.</p>
+<figure data-fig="batch"></figure>
+<p><strong>The forcing constraint.</strong> Serializability normally comes from S2PL, where readers block writers. SI was adopted precisely to stop that blocking. So the target is: serializable, no read locks that block, cost near SI. The two prior escape hatches both failed in practice:</p>
+<table>
+<thead>
+<tr>
+<th>Approach</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S2PL (readers take shared locks)</td>
+<td>RUBiS: <strong>208 req/s, 0.76% failures</strong> vs SI 435 req/s (<a href="https://arxiv.org/abs/1208.4179" target="_blank" rel="noopener">Ports 2012 §8.3</a>)</td>
+</tr>
+<tr>
+<td>Static analysis + materialized conflicts (<a href="https://dsf.berkeley.edu/cs286/papers/ssi-tods2005.pdf" target="_blank" rel="noopener">Fekete 2005</a>)</td>
+<td>Must enumerate every transaction program and re-check on each change; works for TPC-C (proven to have no dangerous structure), not for an evolving app</td>
+</tr>
+<tr>
+<td>SI as-is</td>
+<td>Silent invariant violations: write skew, phantoms over predicates, read-only anomalies</td>
+</tr>
+</tbody>
+</table>

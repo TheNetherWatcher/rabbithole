@@ -1,0 +1,33 @@
+<p><code>write_skew.py</code> (in this folder) reproduces SI write skew, the SSI abort, and two kinds of false positive on a scratch PostgreSQL. Output from PostgreSQL 18.4:</p>
+<pre><code>1) REPEATABLE READ (= snapshot isolation in PostgreSQL)
+  A sees 2 on call, B sees 2 on call
+  A COMMIT ok
+  B COMMIT ok
+  night doctors still on call: 0
+2) SERIALIZABLE (= SSI)
+  A sees 2 on call, B sees 2 on call
+  A COMMIT ok
+  B COMMIT -&gt; SQLSTATE 40001: ERROR:  could not serialize access due to read/write dependencies among transactions
+  night doctors still on call: 1
+3) SERIALIZABLE, disjoint rows far apart in the index (day3 vs day1500)
+  A's SIREAD locks: [('SIReadLock', 'page', 1), ('SIReadLock', 'tuple', 1)]
+  outcome: A ok, B ok
+4) SERIALIZABLE, disjoint rows on the same index leaf page (day3 vs day4)
+  A's SIREAD locks: [('SIReadLock', 'page', 1), ('SIReadLock', 'tuple', 1)]
+  outcome: A ok, B 40001
+5) SERIALIZABLE, disjoint rows far apart, forced seq scan (relation SIREAD lock)
+  A's SIREAD locks: [('SIReadLock', 'relation', 1)]
+  outcome: A ok, B 40001
+</code></pre>
+<p>Run it:</p>
+<pre><code class="language-bash">initdb -D /tmp/pgssi -U postgres &amp;&amp; pg_ctl -D /tmp/pgssi -o &quot;-p 55432 -k ''&quot; start
+pip install psycopg2-binary
+DSN=&quot;host=127.0.0.1 port=55432 user=postgres dbname=postgres&quot; python3 write_skew.py
+</code></pre>
+<p>Things to try:</p>
+<ol>
+<li>Set the table's <code>fillfactor</code> to 50 so updates become HOT (no new index entry). Does case 4 stop aborting?</li>
+<li>Make B commit <em>before</em> A updates. Which edge does SSI find, and from which mechanism (SIREAD lock or MVCC visibility)?</li>
+<li>Add a third read-only session that reads after A commits and before B writes. Recreate the batch/report anomaly at <code>REPEATABLE READ</code>, then run it with <code>SERIALIZABLE READ ONLY DEFERRABLE</code>.</li>
+<li>Query <code>pg_locks WHERE mode = 'SIReadLock'</code> after A commits: the locks are still there while B runs.</li>
+</ol>

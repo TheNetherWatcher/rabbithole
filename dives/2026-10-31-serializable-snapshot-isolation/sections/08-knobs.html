@@ -1,0 +1,92 @@
+<table>
+<thead>
+<tr>
+<th>Knob</th>
+<th>Effect</th>
+<th>Trade-off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lock granularity (tuple / page / relation)</td>
+<td>Precision of rw-edge detection</td>
+<td>Memory vs false aborts; seq scans always lock the relation</td>
+</tr>
+<tr>
+<td><code>max_pred_locks_per_transaction</code> (64)</td>
+<td>Size of the shared lock table (× <code>max_connections</code>)</td>
+<td>Too small → early promotion or "out of shared memory"</td>
+</tr>
+<tr>
+<td><code>max_pred_locks_per_relation</code> (−2) / <code>_per_page</code> (2)</td>
+<td>Promotion thresholds</td>
+<td>Higher = fewer false aborts, more RAM</td>
+</tr>
+<tr>
+<td>Edge representation: 2 bits vs lists</td>
+<td>Cahill bits are O(1); lists enable commit-order test and safe snapshots</td>
+<td>Lists cost memory; summarized to <code>pg_serial</code></td>
+</tr>
+<tr>
+<td>Victim policy</td>
+<td>Pivot-first, after T_out commits</td>
+<td>Guarantees safe retry; delays the abort to commit time</td>
+</tr>
+<tr>
+<td><code>READ ONLY</code> / <code>DEFERRABLE</code></td>
+<td>Read-only optimization, safe snapshots</td>
+<td><code>DEFERRABLE</code> may block at start (seconds)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Alternatives.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Scheme</th>
+<th>How it gets serializability</th>
+<th>Who uses it</th>
+<th>Versus SSI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S2PL</td>
+<td>Shared read locks block writers</td>
+<td>MySQL InnoDB <code>SERIALIZABLE</code>, classic DBs</td>
+<td>No false aborts from snapshots, but reads block: RUBiS 208 vs 422 req/s</td>
+</tr>
+<tr>
+<td>Plain SI + manual <code>FOR UPDATE</code></td>
+<td>Programmer materializes conflicts</td>
+<td>Oracle, TiDB, PostgreSQL <code>REPEATABLE READ</code></td>
+<td>Fast; correctness depends on human audits</td>
+</tr>
+<tr>
+<td>OCC with read-set validation</td>
+<td>Check at commit that nothing read was overwritten</td>
+<td>FoundationDB, Silo-style in-memory engines</td>
+<td>Checks <em>any</em> overwritten read (one rw edge), not two: simpler, aborts more under write contention</td>
+</tr>
+<tr>
+<td>Timestamp ordering + read refresh</td>
+<td>Reads leave timestamps; writers push their commit timestamp, readers try to "refresh"</td>
+<td>CockroachDB</td>
+<td>Distributed-friendly; retries when refresh fails</td>
+</tr>
+<tr>
+<td>Cycle testing (PSSI)</td>
+<td>Track all edge kinds, abort only on real cycles</td>
+<td>Research</td>
+<td>Fewer aborts, more tracking cost</td>
+</tr>
+<tr>
+<td>Serial Safety Net (SSN) and extended SSN</td>
+<td>Certifier over any MVCC CC using commit-order stamps</td>
+<td>Research (ESSN 2025)</td>
+<td>Generalizes the "local check" idea</td>
+</tr>
+</tbody>
+</table>
+<figure data-fig="rubis"></figure>
+<p>Why SSI won in PostgreSQL: it reused SI's MVCC and added a separate non-blocking lock manager, kept read-only work almost free, and measured <strong>&lt; 7%</strong> overhead versus SI (<a href="https://arxiv.org/abs/1208.4179" target="_blank" rel="noopener">Ports &amp; Grittner 2012</a>).</p>

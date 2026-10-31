@@ -1,0 +1,9 @@
+<p><strong>Core insight.</strong> Only rw-antidependencies between <em>concurrent</em> transactions can appear in an SI cycle's critical spot, and those are exactly the edges SI's own machinery already almost sees: the write side is a write SI already processes; the read side is a read SI already does against a snapshot. Adding a non-blocking marker on reads is the only new information needed.</p>
+<p><strong>Ablation.</strong></p>
+<ul>
+<li><strong>Remove SIREAD locks</strong> → you only see rw edges where the write committed before the read (from MVCC version checks). The doctors case (both reads first) goes undetected → write skew is back.</li>
+<li><strong>Release SIREAD locks at commit</strong> (like normal locks) → T1 reads r2, commits, then concurrent T2 writes r2: the edge T1 → T2 is lost. Locks must outlive the holder until all concurrent transactions finish.</li>
+<li><strong>Drop the commit-order test</strong> (Cahill's 2-bit version) → still correct, more aborts: structures whose T_out commits last can't be part of a cycle under SI.</li>
+<li><strong>Abort an arbitrary member instead of the pivot</strong> → still correct, but an immediate retry may hit the same structure again. Ports &amp; Grittner's rule (wait until T_out commits; abort pivot T2 if uncommitted; else abort T1) guarantees the retry can't fail for the same reason, because the retry starts after T_out committed and so sees its writes.</li>
+<li><strong>Treat read-only transactions like any other</strong> → correct but wasteful. A read-only T can only be T1 (it has no writes, so it can't have rw-in) and the structure needs T_out to commit before T1's snapshot. If no such T_out exists when T starts (a <em>safe snapshot</em>), T can drop all SIREAD locks and can never fail. Ports reports 90% of <code>DEFERRABLE</code> transactions found a safe snapshot within 6 s, all within 20 s.</li>
+</ul>

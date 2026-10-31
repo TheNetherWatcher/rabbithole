@@ -1,0 +1,8 @@
+<p><strong>Library with sticky notes.</strong> Everyone reads from photocopies made when they walked in (snapshots). When you read a page you leave a sticky note on the original: "Bob read this". When someone edits an original that carries a note, the librarian draws an arrow from the note-writer to the editor: "Bob's view is now stale relative to Alice". Arrows alone are fine; that is just ordering (Bob goes before Alice). The librarian intervenes only when one person has an arrow coming <em>in</em> and another going <em>out</em>: someone is stale relative to them, and they are stale relative to someone else. That middle person is the <em>pivot</em>, and stopping one of the people involved (normally the pivot) breaks any possible loop.</p>
+<p><strong>Where the analogy breaks.</strong></p>
+<ul>
+<li>Sticky notes stay on the page after the reader leaves the library, until everyone who was inside at the same time has left. Real libraries clear notes on exit.</li>
+<li>If you read a whole shelf the librarian may replace your notes with one note on the shelf, or on the whole floor (granularity promotion). Now your arrows are drawn to people who edited pages you never read.</li>
+<li>The librarian doesn't check that the arrows actually close a loop. Two arrows in a row is enough. That is the price of cheap bookkeeping.</li>
+<li>Some edits don't need notes at all: if an edit is already visible as "newer than your photocopy" when you read (the MVCC version tells you), the arrow is drawn from the version metadata.</li>
+</ul>

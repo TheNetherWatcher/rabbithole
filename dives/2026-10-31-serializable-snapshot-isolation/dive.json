@@ -1,0 +1,451 @@
+{
+ "meta": {
+  "title": "Serializable Snapshot Isolation: rw-antidependency cycles, dangerous structures, PostgreSQL predicate locks and false aborts",
+  "short": "Serializable Snapshot Isolation",
+  "subject": "Computer science",
+  "domain": "Databases/storage",
+  "topic": "Serializable Snapshot Isolation (SSI)",
+  "depth": "hard",
+  "date": "2026-10-31"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 8 scrolls",
+  "title": "How two sticky notes made snapshot isolation serializable"
+ },
+ "tldr": "Snapshot isolation never blocks reads but allows <b>write skew</b>: two transactions each check an invariant, then change different rows, and both commit. SSI leaves non-blocking <b>SIREAD</b> marks on reads and aborts a transaction that has an rw-antidependency both in and out, because <b>every SI cycle contains two consecutive rw edges</b>.",
+ "why": "<b>Why it matters:</b> it is how PostgreSQL's <code>SERIALIZABLE</code> works: true serializability for <b>&lt; 7%</b> over snapshot isolation, versus roughly half the throughput for two-phase locking, at the price of retries and some false aborts.",
+ "stats": [
+  {
+   "v": "< 7%",
+   "l": "overhead vs snapshot isolation (Ports & Grittner)"
+  },
+  {
+   "v": "422",
+   "l": "req/s SSI vs 208 for 2PL (RUBiS)"
+  },
+  {
+   "v": "2",
+   "l": "consecutive rw edges in every SI cycle"
+  },
+  {
+   "v": "64",
+   "l": "SIREAD locks per txn before promotion (default)"
+  },
+  {
+   "v": "40001",
+   "l": "SQLSTATE your retry loop must catch"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "group": "Plain English",
+   "tone": "plain",
+   "kicker": "In everyday words",
+   "title": "Two careful doctors, zero on call",
+   "visual": "img/plain.svg",
+   "file": "sections/00-plain.html",
+   "brief": "<p>Alice and Bob each check \"2 doctors on call\", then each goes off call. Each check passed; together they broke the rule. SSI remembers who read what, spots that each read something the other changed, and makes one of them retry.</p>"
+  },
+  {
+   "id": "ctx",
+   "group": "Context",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "file": "sections/01-context.html",
+   "brief": "<ul><li><b>Snapshot isolation</b>: read a start-time snapshot; only same-row writes conflict.</li><li><b>Dependency graph</b>: serializable ⇔ no cycle.</li><li><b>rw-antidependency</b>: I read a version you then replaced.</li></ul>"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "PostgreSQL is where SSI actually runs",
+   "visual": "img/world.svg",
+   "file": "sections/01b-real-world.html",
+   "brief": "<p><code>SERIALIZABLE</code> in PostgreSQL ≥ 9.1 is SSI; <code>REPEATABLE READ</code> is plain SI. You write a retry loop on SQLSTATE <b>40001</b>. CockroachDB and FoundationDB are serializable by other means; Oracle and TiDB \"serializable\" allow write skew.</p>"
+  },
+  {
+   "id": "onel",
+   "group": "Technical deep dive",
+   "kicker": "§2 · The one-liner",
+   "title": "\"SI plus abort-on-cycle\" hides five things",
+   "visual": "img/onel.svg",
+   "file": "sections/02-one-liner.html",
+   "brief": "<p>It never searches for cycles, only a local two-edge pattern. Read marks outlive the reader. Lock granularity trades memory for false aborts. Read-only transactions aren't automatically safe. And the app must retry.</p>"
+  },
+  {
+   "id": "problem",
+   "guess": "skew",
+   "kicker": "§3 · The problem",
+   "title": "Disjoint writes slip past first-committer-wins",
+   "visual": "img/problem.svg",
+   "file": "sections/03-problem.html",
+   "brief": "<p>SI only blocks two writers of the <i>same</i> row. Check-then-act on different rows (write skew) commits both: X=70, Y=80, two withdrawals of 100 leave <b>X+Y = −50</b>. Even a read-only report can see an impossible state.</p>"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "Sticky notes on everything you read",
+   "visual": "img/model.svg",
+   "file": "sections/04-mental-model.html",
+   "brief": "<p>Readers leave notes; an edit over a note draws an arrow reader → editor. The librarian steps in only when someone has an arrow in <i>and</i> an arrow out. Breaks: notes outlive readers, get coarsened to shelves, and nobody checks the loop closes.</p>"
+  },
+  {
+   "id": "mech",
+   "guess": "victim",
+   "kicker": "§5 · Mechanism, traced",
+   "title": "One write-skew run, edge by edge",
+   "visual": "img/mech.svg",
+   "file": "sections/05-mechanism.html",
+   "brief": "<p>Both read rows 1–2 (SIREAD locks). T1 writes row 1 → edge T2→T1. T2 writes row 2 → edge T1→T2. T1 commits first, so T2 is a pivot whose out-side committed: T2's COMMIT fails with <b>40001</b>, and its retry sees 1 on call.</p><p class=\"mini\">7-step interactive walkthrough inside.</p>"
+  },
+  {
+   "id": "math",
+   "guess": "theorem",
+   "kicker": "§6 · The math",
+   "title": "Walk back from the first committer: two rw edges",
+   "visual": "img/math.svg",
+   "file": "sections/06-math.html",
+   "brief": "<p>wr and ww edges imply \"committed before the other started\", so the edge into the first committer of any cycle must be rw, and so must the one before it. Checking for that pattern is <b>sufficient but not necessary</b>, which is where false aborts come from.</p>"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "SI already sees half of every dangerous edge",
+   "visual": "img/why.svg",
+   "file": "sections/07-why-it-works.html",
+   "brief": "<p>Remove SIREAD locks → write skew returns. Release them at commit → edges vanish. Drop the commit-order test → more aborts. Abort a random member → retries can fail again. Safe snapshots let read-only work skip tracking.</p>"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Knobs & alternatives",
+   "title": "Granularity, victim rule, and four rival schemes",
+   "visual": "img/knobs.svg",
+   "file": "sections/08-knobs.html",
+   "brief": "<p>Tuple → page → relation promotion (defaults 2 per page, 64 per txn). Rivals: 2PL (reads block, 208 vs 422 req/s), OCC read validation (FoundationDB), timestamp + read refresh (CockroachDB), exact cycle testing (research).</p>"
+  },
+  {
+   "id": "breaks",
+   "guess": "seqscan",
+   "kicker": "§9 · Where it breaks",
+   "title": "The query plan decides your abort rate",
+   "visual": "img/breaks.svg",
+   "file": "sections/09-where-it-breaks.html",
+   "brief": "<p>A seq scan takes a <b>relation</b> SIREAD lock, so any write to the table conflicts: disjoint-row transactions abort. Also: hot spots → retry storms, idle-in-transaction pins memory, mixed isolation levels leak, and Jepsen found real G2 bugs in 2020.</p>"
+  },
+  {
+   "id": "wild",
+   "guess": "whoruns",
+   "kicker": "§10 · In the wild",
+   "title": "One real SSI, many lookalikes",
+   "visual": "img/wild.svg",
+   "file": "sections/10-in-the-wild.html",
+   "brief": "<p>PostgreSQL adds edge lists, commit-order tests, safe snapshots and <code>pg_serial</code> summarization to the paper. CockroachDB, FoundationDB and YugabyteDB reach serializability another way; Oracle and TiDB stay at SI.</p>"
+  },
+  {
+   "id": "frontier",
+   "group": "Research edge",
+   "kicker": "§11 · Frontier",
+   "title": "The action moved to checking, proving, choosing",
+   "visual": "img/frontier.svg",
+   "file": "sections/11-frontier.html",
+   "brief": "<p>VeriStrong (VLDB 2026) and Boomslang (2026) check isolation claims as a black box; VerIso (PVLDB 2025) machine-checks protocols; ESSN (2025) cuts false aborts; TxnSails (2025) picks isolation per transaction.</p>"
+  },
+  {
+   "id": "open",
+   "kicker": "§11b · Open problems",
+   "title": "Exact and cheap, distributed, and trustworthy",
+   "visual": "img/open.svg",
+   "file": "sections/11b-open-problems.html",
+   "brief": "<p>No production scheme gets near-exact cycle detection at SSI's cost. Distributed SIREAD tracking is essentially unexplored. Index predicate locks stay page-coarse. And \"serializable\" claims keep failing Jepsen.</p>"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "1995 critique → 2008 algorithm → 2011 PostgreSQL",
+   "visual": "img/lineage.svg",
+   "file": "sections/12-lineage.html",
+   "brief": "<p>Berenson (1995) named write skew; Fekete (2005) proved the two-rw-edge theorem; Cahill (2008) turned it into a runtime check; Ports & Grittner shipped it in PostgreSQL 9.1.</p>"
+  },
+  {
+   "id": "hands",
+   "group": "Practice & self-test",
+   "kicker": "§13 · Hands-on",
+   "title": "Reproduce write skew and a false abort",
+   "visual": "img/hands.svg",
+   "file": "sections/13-hands-on.html",
+   "brief": "<p><code>write_skew.py</code> on a scratch PostgreSQL: REPEATABLE READ leaves <b>0</b> doctors on call; SERIALIZABLE leaves 1. Disjoint rows commit, unless they share an index page or a seq scan locks the whole table.</p>"
+  },
+  {
+   "id": "quiz",
+   "builtin": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "brief": "<p>20 questions from mechanism to open research. Reveal, then mark ✓ or ✗.</p>"
+  },
+  {
+   "id": "next",
+   "group": "Further",
+   "kicker": "§15 · Go deeper next",
+   "title": "Three dives that build on this",
+   "visual": "img/next.svg",
+   "file": "sections/15-go-deeper.html",
+   "brief": "<p>Adya's G0–G2 and Elle · CockroachDB read refresh · Silo-style OCC.</p>"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Papers, code and docs",
+   "visual": "img/sources.svg",
+   "file": "sections/99-sources.html",
+   "brief": "<p>11 papers, 9 docs/code references, 2 Jepsen analyses, plus the claims I couldn't verify.</p>"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "In PostgreSQL's benchmarks, how much throughput does true serializable mode (SSI) cost compared with snapshot isolation?",
+   "min": 0,
+   "max": 60,
+   "step": 1,
+   "unit": "%",
+   "answer": [
+    2,
+    7
+   ],
+   "start": 30,
+   "tol": 4,
+   "reveal": "<p>Under <b>7%</b>: about 3% on RUBiS (422 vs 435 req/s), about 5% on in-memory DBT-2++. Two-phase locking, the textbook route to serializable, ran at <b>208 req/s</b>, half of SI. Source: Ports &amp; Grittner, VLDB 2012.</p>"
+  },
+  "skew": {
+   "q": "Under snapshot isolation, Alice and Bob each read \"2 on call\" and each set their own row off call. What happens?",
+   "options": [
+    "The second writer blocks until the first commits",
+    "The second commit fails with a write conflict",
+    "Both commit and nobody is on call",
+    "The second sees the first's change and stops"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>Both commit.</b> First-committer-wins only fires when both write the <i>same</i> row. They wrote different rows, so SI sees no conflict. Verified on PostgreSQL 18.4 at REPEATABLE READ.</p>"
+  },
+  "victim": {
+   "q": "Both transactions now have an rw edge in and out. T1 commits first. What does PostgreSQL do with T2?",
+   "options": [
+    "Nothing; T1 and T2 already committed safely",
+    "Aborts T2 at its next statement",
+    "Fails T2's COMMIT with 40001",
+    "Rolls back T1 and commits T2"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>T2's COMMIT fails with 40001.</b> PostgreSQL waits until the structure's out-side (T1) commits, then aborts the uncommitted pivot. A retry gets a fresh snapshot that includes T1's write, so it cannot hit the same structure.</p>"
+  },
+  "theorem": {
+   "q": "Every cycle in a snapshot-isolation dependency graph must contain at least how many consecutive rw-antidependency edges?",
+   "options": [
+    "One",
+    "Two",
+    "Three",
+    "It depends on the cycle length"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>Two.</b> Walk back from the first transaction in the cycle to commit: the edge into it can't be wr or ww (that would make its source commit earlier), so it's rw, and the same argument applies one step further back. Fekete et al. 2005, Thm 2.1.</p>"
+  },
+  "seqscan": {
+   "q": "Two SERIALIZABLE transactions read and update completely different rows of one table, but the planner uses a sequential scan. What happens?",
+   "options": [
+    "Both commit: different rows, no conflict",
+    "One fails with 40001",
+    "Both fail with 40001",
+    "The second blocks until the first commits"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>One fails.</b> A seq scan takes a <i>relation</i>-level SIREAD lock, so the other's write to any row counts as an rw edge, both ways. Measured on PostgreSQL 18.4 (case 5 of the hands-on).</p>"
+  },
+  "whoruns": {
+   "q": "Which of these uses SSI (Cahill-style rw-antidependency tracking) for its SERIALIZABLE level?",
+   "options": [
+    "PostgreSQL",
+    "CockroachDB",
+    "MySQL InnoDB",
+    "Oracle"
+   ],
+   "answer": 0,
+   "reveal": "<p><b>PostgreSQL.</b> CockroachDB is serializable through timestamps and read refresh, InnoDB through locking reads, and Oracle's SERIALIZABLE is plain snapshot isolation that allows write skew.</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "sec": "mech",
+   "q": "Exactly when does PostgreSQL record the edge T2 →rw T1 in the doctors example?",
+   "a": "When T1 executes its UPDATE of row 1: CheckForSerializableConflictIn finds T2's SIREAD lock on that tuple (or its page/relation) and records that T2 read a version T1 is replacing."
+  },
+  {
+   "type": "Mechanism",
+   "sec": "mech",
+   "q": "How can SSI detect an rw-antidependency without any SIREAD lock?",
+   "a": "If the writer committed before the reader read, the reader's MVCC visibility check meets a newer version it may not see (its xmin isn't in the snapshot). That alone proves reader →rw writer."
+  },
+  {
+   "type": "Mechanism",
+   "sec": "mech",
+   "q": "Why must a SIREAD lock survive its owner's commit?",
+   "a": "A concurrent transaction may later write that item; the edge reader → writer only appears at that write. If the mark vanished at commit, the edge (and the cycle) would be missed. It can be dropped once every transaction overlapping the reader has finished."
+  },
+  {
+   "type": "Mechanism",
+   "sec": "why",
+   "q": "What is a safe snapshot, and what does a read-only transaction gain from one?",
+   "a": "A snapshot for which no concurrent read-write transaction can become T_out of a structure with this reader as T1. On it, the read-only transaction takes no SIREAD locks and can never fail. DEFERRABLE waits until such a snapshot exists (90% within 6 s in Ports & Grittner)."
+  },
+  {
+   "type": "Why",
+   "sec": "math",
+   "q": "Why can't a wr edge be the edge into the first-committing transaction of a cycle?",
+   "a": "T_i →wr T_j means T_j read T_i's committed write, so c(T_i) < s(T_j) < c(T_j): T_i committed earlier, contradicting that T_j committed first."
+  },
+  {
+   "type": "Why",
+   "sec": "mech",
+   "q": "Why does PostgreSQL prefer to abort the pivot rather than T1 or T3?",
+   "a": "Aborting happens only after T3 commits. A retried pivot takes a new snapshot that includes T3's writes, so it can't re-form the same rw edge to T3. Aborting T1 could also work but is reserved for when the pivot already committed."
+  },
+  {
+   "type": "Why",
+   "sec": "why",
+   "q": "Why does PostgreSQL wait for commit instead of aborting as soon as a dangerous structure appears?",
+   "a": "Under SI a structure T1 → T2 → T3 can only lie on a cycle if T3 commits first. If T1 or T2 commits before T3, there is no cycle through it, so aborting early would waste work."
+  },
+  {
+   "type": "Why",
+   "sec": "knobs",
+   "q": "Why does a sequential scan take a relation-level SIREAD lock rather than locking every tuple it reads?",
+   "a": "It reads every row anyway, so tuple locks would cost memory proportional to the table, and new rows inserted later (phantoms) must also conflict. One relation lock covers both."
+  },
+  {
+   "type": "Counterfactual",
+   "sec": "why",
+   "q": "What if SSI used Cahill's two flags (inConflict/outConflict) instead of edge lists?",
+   "a": "Still correct, but it can't check commit order (which partner committed first) or support safe-snapshot and summarization logic that needs specific partners, so false aborts go up."
+  },
+  {
+   "type": "Counterfactual",
+   "sec": "breaks",
+   "q": "What if one writer in the doctors app ran at READ COMMITTED while the other used SERIALIZABLE?",
+   "a": "The READ COMMITTED transaction takes no SIREAD locks and is not checked, so its reads and writes don't create tracked edges. Write skew can happen again: SSI only guarantees serializability among SERIALIZABLE transactions."
+  },
+  {
+   "type": "Counterfactual",
+   "sec": "problem",
+   "q": "If Alice and Bob each updated a shared row on_call_count instead of their own rows, would SI catch it?",
+   "a": "Yes: both write the same row, so first-committer-wins aborts the second. That is the 'materialize the conflict' fix from Fekete et al. 2005: turn a predicate dependency into a ww conflict."
+  },
+  {
+   "type": "Counterfactual",
+   "sec": "hands",
+   "q": "Case 4 of the hands-on aborts on disjoint rows sharing an index leaf page. What change might stop that, and why?",
+   "a": "Make the updates HOT (lower fillfactor, update only non-indexed columns): no new index entry is inserted into the locked leaf page, so the page-level SIREAD lock isn't hit. Try fillfactor = 50."
+  },
+  {
+   "type": "Adversarial",
+   "sec": "breaks",
+   "q": "How would you design a workload that makes SSI abort much more than 2PL would?",
+   "a": "Many short transactions doing seq-scan reads on one table plus writes to it, or check-then-insert on one hot key. Relation-level SIREAD locks plus constant writes create rw edges both ways; with retries this can snowball into a retry storm."
+  },
+  {
+   "type": "Adversarial",
+   "sec": "breaks",
+   "q": "What does Jepsen's 2020 PostgreSQL finding (G2-item under SERIALIZABLE) tell you about relying on the level?",
+   "a": "The algorithm is sound but the implementation can miss edges: there, conflicts on freshly inserted rows were attributed to the wrong transaction. Invariants that matter deserve constraints or tests, and black-box checkers like Elle exist for this."
+  },
+  {
+   "type": "Adversarial",
+   "sec": "breaks",
+   "q": "Can a long-idle session hurt other SERIALIZABLE transactions without holding any normal locks?",
+   "a": "Yes. Its open transaction keeps the SIREAD state of everything that overlapped it alive, which consumes the predicate-lock table, forces summarization into pg_serial, and coarsens conflict detection for everyone."
+  },
+  {
+   "type": "Connection",
+   "sec": "knobs",
+   "q": "How is FoundationDB's OCC related to SSI?",
+   "a": "Both detect read-write conflicts instead of blocking. FDB aborts if any key range a transaction read was written by a transaction committing in between (a single rw edge into a committed writer); SSI waits for two consecutive rw edges, so it aborts less."
+  },
+  {
+   "type": "Connection",
+   "sec": "breaks",
+   "q": "How does an SSI abort storm relate to metastable failures?",
+   "a": "Each 40001 triggers a retry, which adds load and more overlapping transactions, which create more rw edges and more aborts. That positive feedback loop is the sustaining effect behind metastable failures; backoff and admission control break it."
+  },
+  {
+   "type": "Connection",
+   "sec": "problem",
+   "q": "Why is the read-only anomaly impossible under 2PL but possible under SI?",
+   "a": "Under 2PL REPORT's shared locks would block CLOSE-BATCH or NEW-RECEIPT, forcing an order. Under SI REPORT reads a snapshot that includes CLOSE-BATCH but not NEW-RECEIPT, an order no serial schedule produces once NEW-RECEIPT commits."
+  },
+  {
+   "type": "Open",
+   "sec": "open",
+   "q": "Why hasn't anyone shipped exact cycle detection instead of SSI's conservative test?",
+   "a": "It needs wr and ww edges too, plus graph search on the commit path under concurrency, which costs memory and latency. The reported abort reduction (up to ~40% for PSSI) hasn't justified that cost in a production engine. Open trade-off."
+  },
+  {
+   "type": "Open",
+   "sec": "open",
+   "q": "What would make SSI hard to distribute across shards?",
+   "a": "SIREAD locks and edge lists live in one node's shared memory. Across shards you need to ship read sets, agree on commit order with skewed clocks, and keep marks alive across failures; production systems chose OCC or timestamp ordering instead."
+  }
+ ],
+ "figures": {
+  "skew": {
+   "original": true,
+   "file": "img/fig/own-write-skew.svg",
+   "caption": "Write skew on a timeline: both transactions read X and Y from the same snapshot, write different items, and both commit, leaving X + Y = −50.",
+   "source": {
+    "cite": "Fekete et al., \"Making Snapshot Isolation Serializable\", TODS 2005",
+    "url": "https://dsf.berkeley.edu/cs286/papers/ssi-tods2005.pdf",
+    "figure": "Example 1.2"
+   }
+  },
+  "batch": {
+   "original": true,
+   "file": "img/fig/own-batch-cycle.svg",
+   "caption": "The read-only anomaly as a dependency cycle: REPORT →rw NEW-RECEIPT →rw CLOSE-BATCH →wr REPORT. NEW-RECEIPT is the pivot; CLOSE-BATCH commits first.",
+   "source": {
+    "cite": "Ports & Grittner, \"Serializable Snapshot Isolation in PostgreSQL\", VLDB 2012",
+    "url": "https://arxiv.org/abs/1208.4179",
+    "figure": "§2.1.2, Fig. 3"
+   }
+  },
+  "dangerous": {
+   "original": true,
+   "file": "img/fig/own-dangerous-structure.svg",
+   "caption": "The dangerous structure SSI looks for: a pivot T2 with a concurrent rw edge in and out, where T3 commits first. In the doctors run T1 and T3 are the same transaction.",
+   "source": {
+    "cite": "Fekete et al. 2005, Theorem 2.1; Ports & Grittner 2012, §3",
+    "url": "https://arxiv.org/abs/1208.4179"
+   }
+  },
+  "promotion": {
+   "original": true,
+   "file": "img/fig/own-lock-promotion.svg",
+   "caption": "SIREAD lock promotion in PostgreSQL: more than 2 tuple locks on one page become a page lock; more than 32 locks on one relation (64 ÷ 2) become a relation lock. Each step widens what counts as a conflict.",
+   "source": {
+    "cite": "PostgreSQL predicate.c / README-SSI",
+    "url": "https://github.com/postgres/postgres/blob/master/src/backend/storage/lmgr/README-SSI"
+   }
+  },
+  "rubis": {
+   "original": true,
+   "file": "img/fig/own-rubis.svg",
+   "caption": "RUBiS (85% read-only) on PostgreSQL: SSI keeps 97% of snapshot isolation's throughput; strict two-phase locking keeps 48% and fails 25× more often than SSI.",
+   "source": {
+    "cite": "Ports & Grittner, VLDB 2012",
+    "url": "https://arxiv.org/abs/1208.4179",
+    "figure": "§8.3 table"
+   }
+  }
+ }
+}
