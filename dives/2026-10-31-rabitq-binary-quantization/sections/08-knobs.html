@@ -1,0 +1,58 @@
+<table>
+<thead>
+<tr>
+<th>Knob</th>
+<th>Typical</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Data bits per dim B</td>
+<td>1 (RaBitQ), 2–9 (Extended RaBitQ)</td>
+<td>Error ∝ 2^−B/√D; memory D·B bits</td>
+</tr>
+<tr>
+<td>Query bits B_q</td>
+<td>4 (paper), 0–8 in Milvus <code>rbq_bits_query</code></td>
+<td>Below ~3, query error dominates; Fig. 6</td>
+</tr>
+<tr>
+<td>ε₀</td>
+<td>1.9</td>
+<td>Wider interval → more reranks, higher recall</td>
+</tr>
+<tr>
+<td>IVF clusters</td>
+<td>4,096 (paper); <code>nlist</code> 32–4,096</td>
+<td>More clusters → better centering, more centroid distance work</td>
+</tr>
+<tr>
+<td>nprobe</td>
+<td>8–128</td>
+<td>Recall vs QPS</td>
+</tr>
+<tr>
+<td>Rotation</td>
+<td>dense Haar O(D²) vs randomized Hadamard O(D log D)</td>
+<td>Cost per query; proofs assume Haar</td>
+</tr>
+<tr>
+<td>Rerank store</td>
+<td>FP32 / FP16 / SQ8</td>
+<td>Memory tier for exact checks</td>
+</tr>
+</tbody>
+</table>
+<figure data-fig="fig5"></figure>
+<figure data-fig="fig6"></figure>
+
+<h3>Alternatives</h3>
+<ul>
+<li><strong>PQ / OPQ (fast-scan)</strong>: learned codebooks, very fast SIMD scoring, no guarantee, biased; competitive on easy data (SIFT, DEEP), collapses on hard data (MSong, Word2Vec max error &gt;200%).</li>
+<li><strong>Scalar quantization SQ8 / int4</strong>: per-dimension uniform quantization; 4× (SQ8) compression, simple, accurate; not 32×.</li>
+<li><strong>Plain binary quantization</strong> (Qdrant, pgvector <code>binary_quantize</code>): signs, Hamming distance, no correction factors; needs heavy oversampling (guides suggest up to 80×, unverified).</li>
+<li><strong>ScaNN anisotropic quantization</strong>: weights error parallel to the data vector more because it matters more for inner products (Guo et al. 2020).</li>
+<li><strong>LVQ</strong> (Intel, PVLDB 2023): per-vector scaled scalar quantization tuned for graph indexes.</li>
+</ul>
+<p>RaBitQ wins where guarantees matter and dimension is high. On easy, low-D data, the paper's own Fig. 3 shows fast-scan PQ/LSQ about as accurate per nanosecond.</p>

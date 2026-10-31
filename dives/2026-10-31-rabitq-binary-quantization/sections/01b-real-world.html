@@ -1,0 +1,33 @@
+<h3>What it is, in one paragraph</h3>
+<p>RaBitQ (Gao &amp; Long, SIGMOD 2024) compresses each D-dimensional vector to <strong>D bits plus two floats</strong>. It subtracts a cluster centroid, normalizes, applies a random orthogonal rotation, and keeps the sign of each rotated coordinate. At query time it estimates the inner product between the query and each stored vector from these bits with an estimator that is <strong>unbiased</strong> and has a <strong>provable error bound</strong> of order 1/√D. The bound is used to decide which candidates must be re-checked with full-precision vectors.</p>
+<h3>Why it exists</h3>
+<p>Vector search at scale is memory-bound: a billion 1,024-d float32 vectors is 4 TB. Product quantization, the workhorse since 2011, compresses well but its error has no guarantee; the RaBitQ paper measures maximum relative distance errors around 100% for Faiss-style 4-bit fast-scan PQ on most datasets, and on one dataset (MSong) PQ-based IVF never got past ~60% recall even when re-ranking 2,500 candidates. Without an error bound, systems pick a rerank count by trial and error per dataset. RaBitQ gives a per-candidate error bar, so the rerank set is chosen by math, not tuning.</p>
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Milvus 2.6+</b>: <code>IVF_RABITQ</code> index type, optional SQ8/FP16 refine stage. <a href="https://milvus.io/docs/ivf-rabitq.md" target="_blank" rel="noopener">docs</a></div>
+<div class="gc"><b>Faiss</b>: <code>IndexIVFRaBitQ</code> appears in 1.11+ release notes; PQ fast-scan remains its classic path. <a href="https://github.com/facebookresearch/faiss" target="_blank" rel="noopener">repo</a></div>
+<div class="gc"><b>LanceDB</b>: <code>IVF_RQ</code> index, <code>num_bits</code> default 1. <a href="https://docs.lancedb.com/indexing/quantization" target="_blank" rel="noopener">docs</a></div>
+<div class="gc"><b>Elasticsearch / Lucene BBQ</b>: "Better Binary Quantization", built from RaBitQ's ideas: 1-bit docs, int4 queries, corrective floats; types <code>bbq_hnsw</code>, <code>bbq_flat</code>. <a href="https://www.elastic.co/search-labs/blog/better-binary-quantization-lucene-elasticsearch" target="_blank" rel="noopener">Elastic</a></div>
+<div class="gc"><b>NVIDIA cuVS</b>: GPU IVF-RaBitQ build and search (arXiv 2602.23999). <a href="https://arxiv.org/abs/2602.23999" target="_blank" rel="noopener">paper</a></div>
+<div class="gc"><b>RaBitQ-Library</b>: the authors' C++17 / Python (<code>rabitqlib</code>) library, Apache-2.0, IVF + HNSW + SymphonyQG, AVX2/AVX-512/NEON. <a href="https://github.com/VectorDB-NTU/RaBitQ-Library" target="_blank" rel="noopener">repo</a></div>
+</div>
+
+<p>Weaviate ships "rotational quantization" (RQ) at 8 and 1 bits (<a href="https://docs.weaviate.io/weaviate/configuration/compression/rq-compression" target="_blank" rel="noopener">docs</a>), a rotate-then-quantize scheme in the same family; how closely its 1-bit mode follows RaBitQ is not stated in what I read. Qdrant and pgvector offer plain binary quantization (sign bits, Hamming distance, then rescore), not RaBitQ.</p>
+<h3>How it's used</h3>
+<p>Milvus, verified against its docs:</p>
+<pre><code class="language-python">index_params.add_index(field_name=&quot;vec&quot;, index_type=&quot;IVF_RABITQ&quot;, metric_type=&quot;L2&quot;,
+    params={&quot;nlist&quot;: 1024, &quot;refine&quot;: True, &quot;refine_type&quot;: &quot;SQ8&quot;})
+client.search(collection_name=&quot;docs&quot;, data=[q], limit=10,
+    search_params={&quot;params&quot;: {&quot;nprobe&quot;: 128, &quot;rbq_bits_query&quot;: 0, &quot;refine_k&quot;: 1}})
+</code></pre>
+<p>Typical values: <code>nlist</code> 32–4,096 (default 128); <code>nprobe</code> default 8; <code>refine_k</code> 1–5 (multiplies how many candidates get re-scored); <code>rbq_bits_query</code> 0–8 (query precision; docs say 6 is fastest). Refinement is recommended when you need recall ≥ 0.9. Authors' library: <code>IvfIndex(dim, max_elements, num_clusters, nbits=4, metric="l2")</code>, <code>.build(data, centroids, assignments)</code>, <code>.search(queries, k=10, nprobe=5)</code>.</p>
+<p>Integration pattern: keep 1–4-bit codes in RAM, full vectors (or SQ8) on SSD or a cheaper tier, rerank the few candidates whose error bar overlaps the current top-k.</p>
+<h3>When to use it, when not</h3>
+<div class="two">
+<div class="use"><b>Use it when</b><ul><li>Memory dominates cost: 10M+ vectors, D ≥ ~256.</li><li>You want recall that does not depend on per-dataset rerank tuning.</li><li>Embeddings are high-dimensional and roughly isotropic after centering (most text/image models).</li></ul></div>
+<div class="skip"><b>Skip it when</b><ul><li>D is small (≤ 64): the 1/√D error bar is too wide; Elastic requires D &gt; 64 for BBQ.</li><li>Everything fits in RAM as float16 and latency matters most: plain HNSW.</li><li>You need very high recall with no rerank tier: use multi-bit (Extended RaBitQ, SQ8).</li></ul></div>
+</div>
+
+<p>Signs you picked wrong: recall plateaus no matter how high you push <code>nprobe</code>; rerank counts explode to hit 0.95 recall; tiny D.</p>
+<h3>Who should care</h3>
+<p>Infra engineers sizing vector-DB memory; ML engineers building RAG retrieval; search engineers tuning recall vs latency; anyone paying for RAM per embedding.</p>

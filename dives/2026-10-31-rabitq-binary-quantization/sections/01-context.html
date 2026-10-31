@@ -1,0 +1,8 @@
+<ul>
+<li><strong>Embedding / vector</strong>: a list of D floats (D = 128 to 3,072 in practice) where distance means dissimilarity. 1M vectors at D=960 in float32 is 3.84 GB. <a href="https://github.com/facebookresearch/faiss/wiki" target="_blank" rel="noopener">Faiss docs</a></li>
+<li><strong>ANN search</strong>: approximate nearest neighbor; trade a bit of recall (fraction of true top-k found) for big speed. Measured as QPS at a recall target.</li>
+<li><strong>IVF</strong>: inverted file index. k-means the data into clusters (e.g. 4,096), search only the <code>nprobe</code> clusters nearest the query.</li>
+<li><strong>Quantization</strong>: replace each vector by a short code; compute approximate distances from codes; optionally <strong>rerank</strong> the best candidates with exact vectors.</li>
+<li><strong>Product quantization (PQ)</strong>: split the vector into M chunks, k-means each chunk into 2^k centroids, store M centroid ids. <a href="https://ieeexplore.ieee.org/document/5432202" target="_blank" rel="noopener">Jégou et al. 2011</a></li>
+<li><strong>Popcount / SIMD</strong>: CPUs count set bits in a 64-bit word in one instruction; AVX2/AVX-512 shuffle instructions do 16-entry table lookups for 32–64 codes at once.</li>
+</ul>

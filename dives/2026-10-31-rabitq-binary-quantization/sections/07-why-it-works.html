@@ -1,0 +1,10 @@
+<p><strong>The core insight:</strong> quantization error is only dangerous when it is <em>unknown</em>. PQ's error is data-dependent and unmeasured. RaBitQ spends its randomness (one rotation) to make every vector's error statistically identical, measures the one data-dependent part (⟨ō,o⟩) and stores it, then gets a known error distribution for the rest.</p>
+<p>Ablation, one piece at a time:</p>
+<ul>
+<li><strong>Remove the rotation.</strong> Vectors aligned with axes (sparse-ish embeddings, a few dominant dimensions) snap to corners that are close for some and far for others, and the wobble is no longer zero-mean for a fixed pair. The bound's proof needs P uniform; without it you have plain sign binarization. Lucene's BBQ reportedly drops the rotation and relies on centering plus corrective terms and reranking (<a href="https://www.elastic.co/search-labs/blog/better-binary-quantization-lucene-elasticsearch" target="_blank" rel="noopener">Elastic</a>).</li>
+<li><strong>Remove the division by ⟨ō,o⟩.</strong> Estimates shrink by 0.8 on average and by a vector-specific factor in particular. Ranking survives a global scale, but not a per-vector one, and the distance decomposition multiplies the error by 2‖o_r−c‖‖q_r−c‖. Simulation: bias −0.168 at ⟨o,q⟩ ≈ 0.83 at every D.</li>
+<li><strong>Remove centering.</strong> Embeddings often share a large mean vector; without subtracting the centroid, o is nearly the same direction for every vector, the signs barely vary, and the codes carry little information. IVF centroids double as normalization centers, so this is free.</li>
+<li><strong>Binarize the query too.</strong> Then both sides are sketches and you are back to SimHash-style Hamming angle estimates (Charikar 2002), which have higher variance. Keeping 4 query bits costs nothing in memory (one query) and only 4× the popcounts.</li>
+<li><strong>Drop the error bound.</strong> You can still use the estimator, but you would rerank a fixed count like PQ. The bound is what turns the estimate into a pruning rule.</li>
+</ul>
+<figure data-fig="fig7"></figure>

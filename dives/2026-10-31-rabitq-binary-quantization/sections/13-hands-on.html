@@ -1,0 +1,13 @@
+<p><code>rabitq_demo.py</code> in this folder (needs only numpy) implements the encoder and estimator in ~40 lines and measures bias and spread at D = 128, 256, 960, 1536 with ⟨o,q⟩ ≈ 0.83:</p>
+<pre><code>D=  128  &lt;o_bar,o&gt; mean=0.799  RaBitQ bias=-0.0005 std=0.0364  naive bias=-0.1672  std*sqrt(D)=0.41
+D=  256  &lt;o_bar,o&gt; mean=0.798  RaBitQ bias=+0.0008 std=0.0258  naive bias=-0.1671  std*sqrt(D)=0.41
+D=  960  &lt;o_bar,o&gt; mean=0.798  RaBitQ bias=+0.0002 std=0.0133  naive bias=-0.1680  std*sqrt(D)=0.41
+D= 1536  &lt;o_bar,o&gt; mean=0.798  RaBitQ bias=+0.0003 std=0.0107  naive bias=-0.1678  std*sqrt(D)=0.42
+</code></pre>
+<p>Read it: ⟨ō,o⟩ sits at √(2/π) for every D; the RaBitQ estimator is unbiased; the naive (undivided) estimate is 0.83 × (0.8 − 1) ≈ −0.17 off; σ·√D is constant, i.e. σ ∝ 1/√D, matching the formula 0.75·√(1−0.83²) = 0.42.</p>
+<p>Experiments to try:</p>
+<ol>
+<li>Replace the random rotation with the identity and feed it sparse vectors (e.g. 10 non-zero coordinates). Watch the bias appear.</li>
+<li>Quantize q' to B_q = 1, 2, 4, 8 bits and see where the error stops shrinking.</li>
+<li>Plot recall@10 on a real dataset (e.g. 100k sentence embeddings) with a fixed rerank count vs bound-driven rerank.</li>
+</ol>

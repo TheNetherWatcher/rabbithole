@@ -1,0 +1,479 @@
+{
+ "meta": {
+  "title": "RaBitQ: random rotation + 1-bit codes, an unbiased distance estimator with an error bound, vs product quantization",
+  "short": "RaBitQ",
+  "subject": "Computer science",
+  "domain": "Algorithms/data structures",
+  "topic": "RaBitQ binary quantization for vector search",
+  "depth": "hard",
+  "date": "2026-10-31"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 9 scrolls",
+  "title": "How one random spin turned 1-bit codes into honest distance estimates"
+ },
+ "tldr": "RaBitQ stores each vector as <b>D sign bits plus two floats</b>, after centering and one <b>random rotation</b>. Dividing the code's score by a stored correction makes the inner-product estimate <b>unbiased</b>, with error shrinking as <b>1/√D</b>, and that error bar decides which candidates get re-checked exactly.",
+ "why": "<b>Why it matters:</b> vector search is memory-bound. RaBitQ gives ~30× smaller codes whose error is known in advance, so Milvus, Lucene, LanceDB and cuVS can prune candidates without per-dataset rerank tuning.",
+ "stats": [
+  {
+   "v": "30×",
+   "l": "smaller than float32 at D = 960"
+  },
+  {
+   "v": "0.80",
+   "l": "cosine to the nearest cube corner, any high D"
+  },
+  {
+   "v": "1.9",
+   "l": "ε₀, the interval width used in practice"
+  },
+  {
+   "v": "~100%",
+   "l": "max error of 4-bit fast-scan PQ (RaBitQ ≤ ~40%)"
+  },
+  {
+   "v": "4",
+   "l": "query bits = AND+popcount passes"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "group": "Plain English",
+   "tone": "plain",
+   "kicker": "In everyday words",
+   "title": "Scramble, then sketch with yes/no answers",
+   "visual": "img/plain.svg",
+   "file": "sections/00-plain.html",
+   "brief": "<p>Store each song's 960 taste sliders as just up/down, after scrambling them all with one secret random recipe. The scramble makes every sketch off by the same ~20%, so the app divides it out and knows how wrong each score might still be.</p><p>Close calls get re-checked with the full numbers; the rest are skipped.</p>"
+  },
+  {
+   "id": "ctx",
+   "group": "Context",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "file": "sections/01-context.html",
+   "brief": "<ul><li><b>Embeddings</b>: D floats; 1M × 960-d = 3.84 GB.</li><li><b>IVF</b>: cluster, probe a few clusters.</li><li><b>PQ</b>: per-chunk k-means codes, scored via lookup tables; <b>rerank</b> top candidates exactly.</li></ul>"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "Shipping in Milvus, Lucene BBQ, LanceDB and cuVS",
+   "visual": "img/world.svg",
+   "file": "sections/01b-real-world.html",
+   "brief": "<p>Milvus <code>IVF_RABITQ</code>, Lucene/Elasticsearch BBQ (RaBitQ-inspired), LanceDB <code>IVF_RQ</code>, NVIDIA cuVS and Faiss all ship it. Use it when memory dominates and D ≥ ~256; skip it below D ≈ 64.</p>"
+  },
+  {
+   "id": "onel",
+   "group": "Technical deep dive",
+   "kicker": "§2 · The one-liner",
+   "title": "\"Sign bits with a bound\" hides five things",
+   "visual": "img/onel.svg",
+   "file": "sections/02-one-liner.html",
+   "brief": "<p>Why the rotation is mandatory, why raw sign codes are 20% biased, why the query keeps 4 bits, what the bound is for (pruning reranks), and what \"1 bit\" really costs (D bits + 2 floats + a rerank tier).</p>"
+  },
+  {
+   "id": "problem",
+   "guess": "pqerr",
+   "kicker": "§3 · The problem",
+   "title": "Product quantization's error has no bound, and it shows",
+   "visual": "img/problem.svg",
+   "file": "sections/03-problem.html",
+   "brief": "<p>PQ's k-means codebooks give no guarantee. Fast-scan PQ/OPQ hit <b>~100%</b> maximum relative distance error on most of the paper's datasets (beyond 200% on MSong) and are biased (slope 0.72 on GIST). Rerank counts are guessed: 2,500 still stalls near 60% recall on MSong.</p>"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "Snap an arrow to the nearest cube corner",
+   "visual": "img/model.svg",
+   "file": "sections/04-mental-model.html",
+   "brief": "<p>Sign-quantizing a unit vector snaps it to a hypercube corner ~37° away. Split the query along and across the vector: the along-part shrinks by a known factor, the across-part wobbles randomly around zero. Breaks: \"random\" is over the one rotation, not over queries.</p>"
+  },
+  {
+   "id": "mech",
+   "guess": "naive",
+   "kicker": "§5 · The mechanism, traced",
+   "title": "Encode once, score with four popcounts",
+   "visual": "img/mech.svg",
+   "file": "sections/05-mechanism.html",
+   "brief": "<p>Index: center, normalize, rotate, keep signs; store D bits + ‖o_r−c‖ + ⟨ō,o⟩. Query: rotate, round to 4 bits, then per candidate 4 AND+popcounts, divide by ⟨ō,o⟩. Toy D=8 trace: estimate 0.882 vs true 0.926.</p><p class=\"mini\">Step-through inside.</p>"
+  },
+  {
+   "id": "math",
+   "guess": "dim",
+   "kicker": "§6 · The math",
+   "title": "The nearest corner is always cos 0.80 away; divide it out",
+   "visual": "img/math.svg",
+   "file": "sections/06-math.html",
+   "brief": "<p>⟨ō,o⟩ = (1/√D)Σ|(Pᵀo)ᵢ| ≈ √(2/π) = 0.798. Then ⟨ō,q⟩ = ⟨ō,o⟩⟨o,q⟩ + wobble, the wobble is zero-mean, and its size is ≈ 0.75·√(1−⟨o,q⟩²)/√(D−1). Optimal in order for D bits (Alon & Klartag).</p><p class=\"mini\">Interactive error-bar slider inside.</p>"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "Known error beats small error",
+   "visual": "img/why.svg",
+   "file": "sections/07-why-it-works.html",
+   "brief": "<p>One random rotation makes every vector's error statistically identical; the one vector-specific part is stored. Remove the rotation, the division, the centering or the bound, and you lose unbiasedness, accuracy, information, or the pruning rule.</p>"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Design knobs",
+   "title": "Bits, ε₀ and the rotation are the dials",
+   "visual": "img/knobs.svg",
+   "file": "sections/08-knobs.html",
+   "brief": "<p>Data bits B (error ~2^−B), query bits B_q = 4, ε₀ = 1.9, IVF clusters, nprobe, and rotation type (Haar O(D²) vs Hadamard O(D log D)). On easy low-D data, fast-scan PQ is about as good.</p>"
+  },
+  {
+   "id": "breaks",
+   "guess": "recall",
+   "kicker": "§9 · Where it breaks",
+   "title": "Honest error bars can still be wide",
+   "visual": "img/breaks.svg",
+   "file": "sections/09-where-it-breaks.html",
+   "brief": "<p>Small D (±0.18 at D=64), outliers far from their centroid (norms multiply the error), filtered search, drift. A guarantee of honest bars is not a guarantee of high recall without reranking.</p>"
+  },
+  {
+   "id": "wild",
+   "kicker": "§10 · In the wild",
+   "title": "Production keeps a rerank tier anyway",
+   "visual": "img/wild.svg",
+   "file": "sections/10-in-the-wild.html",
+   "brief": "<p>Milvus adds an SQ8/FP16 refine store; Lucene BBQ drops the rotation, keeps int4 queries and corrective floats, and oversamples 3–5×; LanceDB defaults to 1 bit. The bound is used as a hint, not the only safety net.</p>"
+  },
+  {
+   "id": "frontier",
+   "group": "Research edge",
+   "kicker": "§11 · Frontier",
+   "title": "Multi-bit, graphs and GPUs",
+   "visual": "img/frontier.svg",
+   "file": "sections/11-frontier.html",
+   "brief": "<p>Extended RaBitQ (B bits, ~2^−B error), SymphonyQG (graph + RaBitQ), SAQ (claims 80% lower error), GPU IVF-RaBitQ in cuVS, Jasper (streaming GPU graphs), and a contested RaBitQ-vs-TurboQuant re-run.</p>"
+  },
+  {
+   "id": "open",
+   "kicker": "§11b · Open problems",
+   "title": "Cheap rotations and end-to-end guarantees",
+   "visual": "img/open.svg",
+   "file": "sections/11b-open-problems.html",
+   "brief": "<p>Does the bound survive fast Hadamard rotations? Who wins at 3–5 bits? How do codes behave under streaming updates? And no one turns per-distance bounds into a recall guarantee for a whole IVF or graph search.</p>"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "From SimHash to random rotations",
+   "visual": "img/lineage.svg",
+   "file": "sections/12-lineage.html",
+   "brief": "<p>SimHash (2002) → ITQ and PQ (2011) → OPQ (2013) → fast-scan → ScaNN (2020) → RaBitQ (2024) → Extended RaBitQ, BBQ, GPU. The turn: learned rotations fit the data; RaBitQ's random one buys a guarantee.</p>"
+  },
+  {
+   "id": "hands",
+   "group": "Practice & self-test",
+   "kicker": "§13 · Hands-on",
+   "title": "40 lines of numpy reproduce the 1/√D law",
+   "visual": "img/hands.svg",
+   "file": "sections/13-hands-on.html",
+   "brief": "<p><code>rabitq_demo.py</code>: ⟨ō,o⟩ = 0.798 at every D, bias ≈ 0, naive bias −0.17, and σ·√D = 0.41 constant from D = 128 to 1536.</p>"
+  },
+  {
+   "id": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "builtin": "quiz",
+   "brief": "<p>18 questions from mechanism to open problems, with answers.</p>"
+  },
+  {
+   "id": "next",
+   "group": "Further",
+   "kicker": "§15 · Go deeper",
+   "title": "Three next dives",
+   "visual": "img/next.svg",
+   "file": "sections/15-go-deeper.html",
+   "brief": "<p>Extended RaBitQ, concentration of measure / JL, and graph indexes with compressed distances.</p>"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Sources and figure credits",
+   "visual": "img/sources.svg",
+   "file": "sections/99-sources.html",
+   "credits": true,
+   "brief": "<p>Papers, code, docs and articles used, plus figure credits.</p>"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "Snap a random high-dimensional unit vector to its nearest hypercube corner. What is the cosine between them?",
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "unit": "",
+   "answer": [
+    0.78,
+    0.82
+   ],
+   "start": 0.5,
+   "tol": 0.04,
+   "reveal": "<p><b>≈ 0.80</b>, i.e. √(2/π), for any D from 10² to 10⁶. The corner is ~37° off, but always by the same amount once the data is randomly rotated. RaBitQ stores that number per vector and divides it out.</p>"
+  },
+  "pqerr": {
+   "q": "On most of the RaBitQ paper's six datasets, what is the maximum relative distance error of Faiss-style 4-bit fast-scan PQ/OPQ?",
+   "options": [
+    "About 5%",
+    "About 20%",
+    "About 40%",
+    "About 100% or more"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>About 100%</b>, and beyond 200% on MSong and Word2Vec (Fig. 3 of the paper). RaBitQ's maximum stays around 40% or below.</p>"
+  },
+  "naive": {
+   "q": "You keep the sign codes but forget to divide the score by the stored ⟨ō,o⟩. What happens?",
+   "options": [
+    "Nothing: ranking is unchanged",
+    "Estimates shrink ~20% and the shrink varies per vector",
+    "Variance doubles but no bias",
+    "Signs flip for half the vectors"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>A ~20% shrink</b> (slope 0.80 in the paper's ablation; −0.17 bias at ⟨o,q⟩ ≈ 0.83 in my simulation), and because ⟨ō,o⟩ fluctuates per vector, ranking is perturbed too.</p>"
+  },
+  "dim": {
+   "q": "Going from D = 240 to D = 960 (4× the dimensions, 4× the bits), the RaBitQ error bar on ⟨o,q⟩…",
+   "options": [
+    "shrinks 4×",
+    "shrinks 2×",
+    "stays the same",
+    "grows 2×"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>Shrinks 2×</b>: the width is ∝ 1/√(D−1). This is optimal in order for D-bit codes (Alon & Klartag 2017).</p>"
+  },
+  "recall": {
+   "q": "Elastic tested 1-bit RaBitQ-style codes on one dataset. Recall@10 without any reranking was about…",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "unit": "%",
+   "answer": [
+    80,
+    86
+   ],
+   "start": 50,
+   "tol": 4,
+   "reveal": "<p><b>≈ 83%</b>, rising to ≈ 99.9% only after reranking with full vectors (Elastic's RaBitQ explainer). The bound makes errors honest, not tiny.</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "q": "What exactly is stored per vector at D = 960, and how big is it?",
+   "a": "A 960-bit sign code (120 bytes) plus two floats: ‖o_r − c‖ and ⟨ō, o⟩. About 128 bytes vs 3,840 bytes in float32, ~30×. The rotation matrix and centroids are shared.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How is Σ bitsᵢ·q̄ᵢ computed when the query has 4 bits per dimension?",
+   "a": "Split q̄ into four D-bit planes. For each plane j, AND with the code, popcount, multiply by 2^j, and sum. Four AND+popcount passes over D bits; batched scans use 16-entry SIMD lookup tables instead.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How does RaBitQ decide whether to rerank a candidate?",
+   "a": "It turns the inner-product interval into a distance interval via the norm decomposition. If the lower end exceeds the current k-th best exact distance, the candidate cannot be in the top-k with high probability and is skipped; otherwise its full vector is checked.",
+   "sec": "mech"
+  },
+  {
+   "type": "Why",
+   "q": "Why a random rotation instead of a learned one (ITQ, OPQ)?",
+   "a": "A uniform rotation makes the perpendicular part of ō point in a uniformly random direction, which makes the wobble zero-mean and gives a data-independent error distribution. A learned rotation may lower average error but forfeits the proof.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why divide by the per-vector ⟨ō, o⟩ rather than a global 0.8?",
+   "a": "⟨ō, o⟩ fluctuates around 0.798 by ~1/√D between vectors. Using a global constant leaves that fluctuation as extra error that is correlated with the vector, hurting ranking.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why keep the query at 4 bits rather than 1?",
+   "a": "Query memory is irrelevant (one vector). With B_q = Θ(log log D) the query-side rounding error is negligible next to the 1/√D term; binarizing both sides adds a second sketch's noise, like SimHash.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why does the bound have √(D − 1) rather than √D?",
+   "a": "The wobble lives in the D − 1 dimensions perpendicular to o: ō's perpendicular component is spread uniformly over them, and its projection on e₁ has variance ∝ 1/(D − 1).",
+   "sec": "math"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What happens if you skip centering on the IVF centroid?",
+   "a": "Embeddings share a big mean; without subtracting it, all normalized vectors point nearly the same way, their sign codes are almost identical and carry little information, and the norm terms blow up the distance error.",
+   "sec": "why"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "You deploy RaBitQ on D = 32 vectors. What do you see?",
+   "a": "Half-width ≈ 1.425·√(1−⟨o,q⟩²)/√31 ≈ up to 0.26 on ⟨o,q⟩. Almost no candidate can be pruned, so nearly everything is reranked and the speedup disappears.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if you swap the dense random rotation for a randomized Hadamard transform?",
+   "a": "Cost drops from O(D²) to O(D log D) per vector or query, and empirically it behaves similarly, but the original proof assumes a Haar-uniform rotation; whether the same bound holds is studied (arXiv 2605.13810) but not settled in practice.",
+   "sec": "open"
+  },
+  {
+   "type": "Adversarial",
+   "q": "If an attacker knows the rotation P, how could they make RaBitQ look bad?",
+   "a": "Craft o and q so that q's perpendicular direction e₁ aligns with ō's tilt away from o; then ⟨ō, e₁⟩ is maximal and the error sits at the edge or beyond the interval. The guarantee is over random P, not over adversarial pairs for a fixed P.",
+   "sec": "model"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Which data makes the distance intervals widest even at high D?",
+   "a": "Outliers far from their centroid and queries far from any centroid: the distance error is 2·‖o_r−c‖·‖q_r−c‖ times the inner-product error, so large norms inflate the interval and force reranks.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Why can recall plateau even when every distance estimate is within its bound?",
+   "a": "The bound only covers candidates that were scanned. IVF misses neighbors in unprobed clusters, graph search misses unvisited nodes; those errors are outside the quantizer's guarantee.",
+   "sec": "open"
+  },
+  {
+   "type": "Connection",
+   "q": "How does RaBitQ relate to SimHash (sign random projections)?",
+   "a": "Both take signs after a random projection. SimHash compares two sign sketches (Hamming → angle); RaBitQ keeps the query at 4 bits, uses an orthogonal rotation, and stores a per-vector correction, giving an unbiased inner-product estimate with tighter error.",
+   "sec": "lineage"
+  },
+  {
+   "type": "Connection",
+   "q": "What does RaBitQ share with fast-scan PQ?",
+   "a": "The hardware path: 4-bit nibbles, 16-entry lookup tables in SIMD registers, 32 codes per batch. The numbers in the tables differ: RaBitQ's sum query values where bits are set; PQ's hold sub-centroid distances.",
+   "sec": "mech"
+  },
+  {
+   "type": "Connection",
+   "q": "How is the 1/√D error related to the Johnson–Lindenstrauss lemma?",
+   "a": "Both come from concentration of measure on the sphere: a random direction's projection on a fixed unit vector has standard deviation ~1/√D, so inner products are preserved up to ~1/√k with k random dimensions or bits.",
+   "sec": "math"
+  },
+  {
+   "type": "Open",
+   "q": "Is Extended RaBitQ or SAQ better at 3–5 bits?",
+   "a": "Unsettled. Extended RaBitQ claims asymptotic optimality; SAQ reports up to 80% lower error and 80× faster encoding. Both are self-reported, and I found no independent ANN-Benchmarks/BigANN comparison.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "Can per-distance bounds become an end-to-end recall guarantee?",
+   "a": "Not yet. You would need to bound IVF probing misses or graph traversal misses as well, which depend on data geometry, not just the quantizer.",
+   "sec": "open"
+  }
+ ],
+ "figures": {
+  "fig1": {
+   "file": "img/fig/rabitq-fig1-projection.png",
+   "caption": "The geometry behind the estimator: o and q span a plane, e₁ is q's direction perpendicular to o, and the quantized vector ō sticks out of the plane; its shadow on o is ⟨ō,o⟩ ≈ 0.8.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 1 (left)"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig2": {
+   "file": "img/fig/rabitq-fig2-bitwise.png",
+   "caption": "Splitting the 4-bit query into four bit-planes: each plane is ANDed with the 1-bit data code and popcounted, then weighted by 2^j.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 2"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig3": {
+   "file": "img/fig/rabitq-fig3-accuracy-time.png",
+   "caption": "Distance-estimation error vs time per vector on six datasets. Green (RaBitQ) stays low on both average and maximum error; PQ/OPQ/LSQ fast-scan max error sits near or above 100%, beyond 200% on MSong and Word2Vec.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 3"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig4": {
+   "file": "img/fig/rabitq-fig4-qps.png",
+   "caption": "End-to-end ANN search, QPS vs recall: IVF-RaBitQ (green) against IVF-OPQ fast-scan with fixed rerank counts of 500/1,000/2,500 and HNSW. On MSong the OPQ variants never pass ~60% recall.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 4"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig5": {
+   "file": "img/fig/rabitq-fig5-epsilon.png",
+   "caption": "Recall vs the interval parameter ε₀ on SIFT (D=128) and GIST (D=960): recall saturates near ε₀ ≈ 1.9, the default.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 5"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig6": {
+   "file": "img/fig/rabitq-fig6-bq.png",
+   "caption": "Recall vs query bits B_q: a few bits are enough, which is why the query is kept at 4 bits rather than 1.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 6"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig7": {
+   "file": "img/fig/rabitq-fig7-unbiased.png",
+   "caption": "Estimated vs true squared distance on GIST: RaBitQ's points sit on the diagonal (slope 1.00); OPQ fast-scan's fit has slope 0.72, a systematic underestimate.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "Fig. 7"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  },
+  "fig11": {
+   "file": "img/fig/rabitq-fig11-estimator.png",
+   "caption": "Ablation of the division: ⟨ō,q⟩/⟨ō,o⟩ (red) tracks the truth with slope 1.00; the raw ⟨ō,q⟩ (blue) has slope 0.80.",
+   "source": {
+    "cite": "Gao & Long, \"RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search\", SIGMOD 2024",
+    "url": "https://arxiv.org/abs/2405.12497",
+    "figure": "appendix figure, estimator ablation"
+   },
+   "license": "CC BY-NC-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+   "modified": "rendered from the arXiv source, trimmed and recompressed"
+  }
+ }
+}

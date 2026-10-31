@@ -1,0 +1,11 @@
+<blockquote>
+<p>"RaBitQ stores the sign bit of each dimension, like binary quantization, but with a theoretical error bound."</p>
+</blockquote>
+<p>What that sentence hides:</p>
+<ol>
+<li><strong>Why a random rotation is required.</strong> Without it, the sign pattern of a vector aligned with an axis is a terrible sketch, and the error depends on the data.</li>
+<li><strong>Why naive sign codes are biased.</strong> The corner nearest to a unit vector sits at cosine ≈ 0.80 from it in any high dimension, so raw estimates shrink by ~20% (the paper's ablation: slope 0.80 instead of 1.00).</li>
+<li><strong>Why the query is not binarized.</strong> Only the data side is 1 bit; the query keeps 4 bits, and that asymmetry is what makes the estimator nearly lossless on the query side.</li>
+<li><strong>What the bound is actually for.</strong> Not reporting accuracy, but deciding per candidate whether to fetch the full vector.</li>
+<li><strong>What "1 bit" really costs.</strong> D bits plus two floats per vector, plus a rotation matrix, plus a rerank tier somewhere.</li>
+</ol>

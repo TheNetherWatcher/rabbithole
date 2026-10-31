@@ -1,0 +1,13 @@
+<pre><code>2002  SimHash (Charikar): sign(random projection) → Hamming ≈ angle
+2011  ITQ (Gong &amp; Lazebnik): learned rotation to minimize binarization error
+2011  PQ + ADC (Jégou, Douze, Schmid): sub-space k-means codebooks
+2013  OPQ (Ge et al.): learned rotation before PQ
+2015+ PQ fast-scan (André et al.; Faiss PQx4fs): SIMD 16-entry LUTs
+2020  ScaNN anisotropic VQ (Guo et al.): score-aware loss
+2023  LVQ (Aguerrebere et al.): per-vector scaled scalar quantization
+2024  RaBitQ (Gao &amp; Long, SIGMOD): random rotation + sign + unbiased estimator + bound
+2024  Extended RaBitQ: B bits, ~2^−B error
+2025  SymphonyQG, BBQ in Lucene, Milvus IVF_RABITQ, SAQ
+2026  GPU IVF-RaBitQ (cuVS), Jasper, RaBitQ vs TurboQuant
+</code></pre>
+<p>The key turn: ITQ and OPQ <em>learn</em> a rotation to fit the data; RaBitQ deliberately picks a <em>random</em> one, trading a little average accuracy for a provable, data-independent error distribution.</p>

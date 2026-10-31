@@ -1,0 +1,49 @@
+<p><strong>Setup.</strong> o, q unit vectors in ℝ^D. P is a uniformly random orthogonal matrix. Codebook C = {P x : x ∈ {±1/√D}^D}. Code: ō = argmax_{y∈C} ⟨o, y⟩, so x̄ = sign(Pᵀo)/√D.</p>
+<p><strong>Step 1: the size of ⟨ō, o⟩.</strong></p>
+<div class="eq">⟨ō, o⟩ = ⟨x̄, Pᵀo⟩ = (1/√D) · Σᵢ |(Pᵀo)ᵢ|<small>→ in plain terms: snapping to the sign pattern picks up the absolute value of every rotated coordinate.</small></div>
+
+<p>Pᵀo is a uniformly random unit vector, so each coordinate is ≈ N(0, 1/D) and E|N(0,1/D)| = √(2/(πD)). Summing D of them and dividing by √D:</p>
+<div class="eq">E⟨ō, o⟩ ≈ √(2/π) ≈ 0.798<small>→ in plain terms: the nearest corner is always ~37° off, for D = 10² to 10⁶ (the paper gives the exact Gamma-function form; it stays 0.798–0.800). My simulation: 0.798–0.799 at D = 128…1536.</small></div>
+
+<p><strong>Step 2: decompose q.</strong> Write q = ⟨o,q⟩·o + √(1−⟨o,q⟩²)·e₁, where e₁ ⊥ o is a unit vector. Then (the paper's Lemma 3.1):</p>
+<div class="eq">⟨ō, q⟩ = ⟨ō, o⟩·⟨o, q⟩ + ⟨ō, e₁⟩·√(1 − ⟨o, q⟩²)<small>→ in plain terms: the code's score = (known shrink factor × the truth) + (a wobble term).</small></div>
+
+<p><strong>Step 3: why the wobble has mean zero.</strong> Fix o and q. The rotation P is uniform, so given ⟨ō,o⟩, the part of ō perpendicular to o points in a uniformly random direction in the (D−1)-dimensional subspace ⊥ o. e₁ is a fixed unit vector in that subspace, so ⟨ō,e₁⟩ is symmetric around zero: E[⟨ō,e₁⟩ | ⟨ō,o⟩] = 0.</p>
+<div class="eq">⟨o, q⟩ ≈ ⟨ō, q⟩ / ⟨ō, o⟩ ,   E[ ⟨ō, q⟩ / ⟨ō, o⟩ ] = ⟨o, q⟩<small>→ in plain terms: divide by the stored shrink factor and the estimate is right on average. Skip the division and every score is 20% too small (the paper's estimator ablation: slope 0.80 vs 1.00).</small></div>
+
+<figure data-fig="fig11"></figure>
+
+<p><strong>Step 4: why the error is O(1/√D).</strong> The perpendicular part of ō has length √(1−⟨ō,o⟩²) ≈ 0.60, spread uniformly over D−1 directions, so its projection on any fixed e₁ is ≈ N(0, (1−⟨ō,o⟩²)/(D−1)). The estimator's error is that projection times √(1−⟨o,q⟩²) / ⟨ō,o⟩:</p>
+<div class="eq">σ ≈ √(1−⟨o,q⟩²) · √(1−⟨ō,o⟩²) / ⟨ō,o⟩ / √(D−1) ≈ 0.75·√(1−⟨o,q⟩²) / √(D−1)<small>→ in plain terms: error ∝ 1/√D. Quadruple the dimension, halve the error. Check: my simulation at ⟨o,q⟩ ≈ 0.83 measured σ·√D = 0.41; the formula gives 0.75·0.56 = 0.42.</small></div>
+
+<p><strong>Step 5: the bound.</strong> Concentration of measure on the sphere gives a sub-Gaussian tail:</p>
+<div class="eq">P( |⟨ō,q⟩/⟨ō,o⟩ − ⟨o,q⟩| &gt; ε₀ · √(1−⟨ō,o⟩²)/⟨ō,o⟩ / √(D−1) ) ≤ 2·exp(−c₀ ε₀²)<small>→ in plain terms: the interval half-width grows linearly in ε₀ while the failure probability falls like exp(−ε₀²). ε₀ = 1.9 gives near-perfect recall in the paper's experiments.</small></div>
+
+<p><strong>Why this form and not simpler.</strong> Why divide by ⟨ō,o⟩ per vector instead of a global 0.8? Because ⟨ō,o⟩ itself fluctuates by ~1/√D between vectors; dividing by the global mean leaves that fluctuation as extra error. Why √(D−1) and not √D? The wobble lives in the D−1 dimensions perpendicular to o. Why can't you beat 1/√D with D bits? The paper argues (citing Alon &amp; Klartag's lower bound for inner-product sketches) that no D-bit code achieves error better than O(1/√D) at constant failure probability, so RaBitQ is optimal in order for its space.</p>
+<p><strong>Query quantization.</strong> Rounding q' to B_q bits with randomized rounding keeps the estimate unbiased and adds error that shrinks like 2^−B_q; the paper shows B_q = Θ(log log D) suffices to make it negligible against the 1/√D term. B_q = 4 in practice.</p>
+<div class="widget" role="group" aria-label="Error bar versus dimension">
+<div class="ctl"><label for="math-d">Dimension D: <b id="math-dv">960</b></label><input type="range" id="math-d" min="16" max="3072" step="16" value="960"></div>
+<div class="ctl"><label for="math-e">ε₀: <b id="math-ev">1.9</b></label><input type="range" id="math-e" min="0.5" max="4" step="0.1" value="1.9"></div>
+<div class="ctl"><label for="math-ip">true ⟨o,q⟩: <b id="math-ipv">0.80</b></label><input type="range" id="math-ip" min="0" max="0.99" step="0.01" value="0.8"></div>
+<div id="math-out" class="mini" aria-live="polite"></div>
+<div class="bar" style="position:relative;height:22px;margin-top:8px;background:var(--code);border-radius:4px"><span id="math-band" style="position:absolute;top:0;bottom:0;background:var(--accent);opacity:.35;border-radius:4px"></span><span id="math-true" style="position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)"></span></div>
+<p class="mini">Band: high-probability interval for the estimated ⟨o,q⟩ on a 0…1 axis, assuming ⟨ō,o⟩ = 0.8. Memory line: D bits + 8 bytes vs 4·D bytes.</p>
+</div>
+<script>
+(function(){
+var d=document.getElementById('math-d'),e=document.getElementById('math-e'),ip=document.getElementById('math-ip');
+function r(){
+ var D=+d.value,E=+e.value,x=+ip.value,oo=0.8;
+ var hw=E*Math.sqrt(1-oo*oo)/oo/Math.sqrt(D-1)*Math.sqrt(1-x*x);
+ document.getElementById('math-dv').textContent=D;
+ document.getElementById('math-ev').textContent=E.toFixed(1);
+ document.getElementById('math-ipv').textContent=x.toFixed(2);
+ var raw=4*D, code=D/8+8;
+ document.getElementById('math-out').innerHTML='Interval: <b>'+x.toFixed(2)+' ± '+hw.toFixed(3)+'</b> &nbsp;·&nbsp; memory per vector: <b>'+code+' B</b> vs '+raw+' B float32 (<b>'+(raw/code).toFixed(1)+'×</b>)';
+ var lo=Math.max(0,x-hw),hi=Math.min(1,x+hw);
+ var b=document.getElementById('math-band');b.style.left=(lo*100)+'%';b.style.width=((hi-lo)*100)+'%';
+ document.getElementById('math-true').style.left='calc('+(x*100)+'% - 1px)';
+}
+[d,e,ip].forEach(function(el){el.addEventListener('input',r);});r();
+})();
+</script>

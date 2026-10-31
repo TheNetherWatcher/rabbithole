@@ -1,0 +1,72 @@
+<p>One vector and one query, D = 8 (toy size, so you can read every number). Real numbers from <code>rabitq_trace.py</code> in this folder (seed 7).</p>
+<div class="widget" role="group" aria-label="RaBitQ trace step-through">
+<div id="mech-panel" class="mech-panel"></div>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+</div>
+</div>
+
+<h3>Index time (once per vector)</h3>
+<pre><code>c      = [-0.29,-0.10, 0.45, 0.57,-0.66,-0.40, 0.32,-1.00]   # IVF centroid
+o_r    = [-0.75,-0.20, 1.71, 1.26,-0.99,-0.77, 0.07, 0.52]
+‖o_r−c‖ = 2.214                                              # store (float)
+o      = (o_r−c)/2.214 = [-0.21,-0.05,0.57,0.31,-0.15,-0.17,-0.11,0.69]
+Pᵀo    = [-0.29, 0.02,-0.23,-0.27,-0.25,-0.13,-0.39,-0.75]   # random rotation
+bits   = [0, 1, 0, 0, 0, 0, 0, 0]                            # sign → 1 byte
+x̄     = (2·bits−1)/√8 ;  ō = P·x̄
+⟨ō,o⟩ = 0.822                                                # store (float)
+</code></pre>
+<p>Stored per vector: <strong>8 bits + 2 floats</strong>. At D = 960 that is 120 bytes + 8 = 128 bytes versus 3,840 bytes raw: 30×.</p>
+<h3>Query time (once per query per cluster)</h3>
+<pre><code>q_r    = [-1.05,-0.41, 1.96, 1.18,-1.13,-1.55, 0.06, 0.21]
+‖q_r−c‖ = 2.530
+q'     = Pᵀq = [-0.29,-0.02,-0.19,-0.16,-0.54, 0.08,-0.35,-0.66]
+v_l = −0.663, Δ = (v_r−v_l)/15 = 0.0494          # 4-bit scalar quantization
+q̄     = [7, 13, 10, 10, 3, 15, 7, 0]             # randomized rounding
+</code></pre>
+<h3>Per candidate (the hot loop)</h3>
+<p><code>⟨x̄, q'⟩</code> needs <code>Σ bits_i · q̄_i</code>. Split q̄ into 4 bit-planes q̄⁽⁰⁾…q̄⁽³⁾ (each a D-bit string) and compute</p>
+<pre><code>Σ bits·q̄ = Σ_j 2^j · popcount(bits AND q̄⁽ʲ⁾) = 1·1 + 2·0 + 4·1 + 8·1 = 13
+⟨x̄,q'⟩ ≈ (2/√D)(Δ·13 + v_l·popcount(bits)) − (1/√D)(Δ·Σq̄ + D·v_l) = 0.724   (exact 0.738)
+⟨o,q⟩ est = 0.724 / 0.822 = 0.882                                            (true 0.926)
+‖o_r−q_r‖² est = 2.214² + 2.530² − 2·2.214·2.530·0.882 = 1.43                   (true 0.93)
+</code></pre>
+<p>Four AND+popcount passes over D bits: at D = 960, that is 4 × 15 64-bit words. The paper's Fig. 2 draws the same bit-plane split:</p>
+<figure data-fig="fig2"></figure>
+
+<h3>The error bar and the rerank decision</h3>
+<pre><code>half-width on ⟨o,q⟩ = ε0 · √(1−⟨ō,o⟩²)/⟨ō,o⟩ / √(D−1) = 1.9 · 0.693 / 2.646 = 0.50   (D = 8)
+                                                    ≈ 0.043                         (D = 960)
+</code></pre>
+<p>The distance interval is the estimate ± 2·‖o_r−c‖·‖q_r−c‖·half-width. If its <strong>lower end</strong> is above the current k-th best exact distance, the candidate is dropped without touching the full vector. Otherwise it is reranked exactly. At D = 8 the interval is so wide nothing can be pruned, which is the point: the bound is honest about tiny D. At D = 960 it is ~12× tighter.</p>
+<p>For a batch of candidates, RaBitQ reuses PQ's fast-scan: group 4 code bits into a nibble, look up a 16-entry table of partial sums in a SIMD register, 32 codes at a time. Same hardware trick, different math feeding it.</p>
+<style>
+#mech-panel{font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-height:190px;overflow-x:auto}
+#mech-panel b.t{display:block;font:700 15px system-ui,sans-serif;color:var(--ink);margin-bottom:8px}
+#mech-panel .k{color:var(--accent)}
+#mech-panel .n{color:var(--mute);font:13px system-ui,sans-serif;margin-top:8px;display:block}
+#mech-panel .bit{display:inline-block;width:22px;text-align:center;border:1px solid var(--line);border-radius:3px;margin:1px}
+#mech-panel .bit.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+</style>
+<script>
+(function(){
+var B=[0,1,0,0,0,0,0,0], Q=[7,13,10,10,3,15,7,0];
+function bits(a,hi){return a.map(function(x,i){return '<span class="bit'+((hi?hi[i]:x)?' on':'')+'">'+x+'</span>';}).join('');}
+var S=[
+['1 · Center and normalize','o_r − c, then ÷ ‖o_r − c‖ = 2.214<br>o = [−0.21, −0.05, 0.57, 0.31, −0.15, −0.17, −0.11, 0.69]','The IVF centroid c doubles as the normalization center. ‖o_r − c‖ is stored as a float.'],
+['2 · Rotate','Pᵀo = [−0.29, <span class="k">0.02</span>, −0.23, −0.27, −0.25, −0.13, −0.39, −0.75]','P is one random orthogonal 8×8 matrix shared by the whole index.'],
+['3 · Keep signs','bits = '+bits(B)+'<br>x̄ = (2·bits − 1)/√8,  ō = P·x̄','One byte. Only coordinate 2 was positive.'],
+['4 · Store the correction','⟨ō, o⟩ = <span class="k">0.822</span>','Close to √(2/π) = 0.798, as theory predicts. Stored as the second float.'],
+['5 · Query: rotate and 4-bit round','q′ = Pᵀq = [−0.29, −0.02, −0.19, −0.16, −0.54, 0.08, −0.35, −0.66]<br>v_l = −0.663, Δ = 0.0494<br>q̄ = '+bits(Q,[0,0,0,0,0,0,0,0]),'Done once per query (per cluster), not per candidate.'],
+['6 · AND + popcount per bit-plane','q̄₁ = 13 = 1101₂ → planes j=0..3 give popcounts 1, 0, 1, 1<br>Σ bits·q̄ = 1·1 + 2·0 + 4·1 + 8·1 = <span class="k">13</span><br>⟨x̄, q′⟩ ≈ <span class="k">0.724</span> (exact 0.738)','Four AND+popcount passes over D bits; batched codes use fast-scan SIMD lookups instead.'],
+['7 · Divide and bound','⟨o, q⟩ ≈ 0.724 / 0.822 = <span class="k">0.882</span>   (true 0.926)<br>half-width = 1.9 · √(1 − 0.822²)/0.822 / √7 = <span class="k">±0.50</span><br>dist² ≈ 1.43 (true 0.93)','At D = 8 the bar is too wide to prune: rerank. At D = 960 it would be ±0.043.']
+];
+var i=0,p=document.getElementById('mech-panel'),n=document.getElementById('mech-n');
+function r(){p.innerHTML='<b class="t">'+S[i][0]+'</b>'+S[i][1]+'<span class="n">'+S[i][2]+'</span>';n.textContent='STEP '+(i+1)+' / '+S.length;}
+document.getElementById('mech-prev').onclick=function(){if(i>0){i--;r();}};
+document.getElementById('mech-next').onclick=function(){if(i<S.length-1){i++;r();}};
+r();
+})();
+</script>

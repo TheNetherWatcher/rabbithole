@@ -1,0 +1,11 @@
+<ul>
+<li><strong>Low dimension.</strong> The bar is 1.425/√(D−1) on ⟨o,q⟩. At D = 64 that is ±0.18, too wide to prune much. Elastic requires D &gt; 64 for BBQ.</li>
+<li><strong>1 bit is not "recall is fine".</strong> Elastic's explainer reports recall@10 ≈ 0.83 for 1-bit codes on one dataset, ≈ 0.999 only after reranking (<a href="https://www.elastic.co/search-labs/blog/rabitq-explainer-101" target="_blank" rel="noopener">Elastic</a>). The bound guarantees honest error bars, not that the bars are small.</li>
+<li><strong>Norms amplify error.</strong> The distance error is 2‖o_r−c‖‖q_r−c‖ × the inner-product error. Vectors far from their centroid (outliers, poorly clustered data, queries far from any centroid) get wide distance intervals. In the D=8 trace the inner product was off by 0.04 but the distance by 0.5.</li>
+<li><strong>"Unbiased" is over P.</strong> One index uses one P. Specific pairs can be systematically off; the guarantee is per-estimate with probability, not uniform over all pairs. Union-bounding over a billion candidates is not what the theorem says.</li>
+<li><strong>Rotation cost.</strong> Dense P is D² multiply-adds per query per centroid-normalized query: 921,600 FLOPs at D = 960. Fast Hadamard rotations are O(D log D) but the original proof assumes Haar-random P; a 2026 paper studies provable bounds under randomized Hadamard (<a href="https://arxiv.org/pdf/2605.13810" target="_blank" rel="noopener">arXiv 2605.13810</a>, results not checked by me).</li>
+<li><strong>Fixed code length = D.</strong> You cannot choose 0.5 bits/dim; "Quantization Meets Projection" (arXiv 2411.06158) attacks this.</li>
+<li><strong>Updates.</strong> Codes depend on the cluster centroid; drifting data makes old centroids poor centers. The authors' library added IVF/HNSW add/remove in 0.5.x, but papers on streaming guarantees are thin.</li>
+<li><strong>Filtered search.</strong> Restricting candidates by metadata changes which candidates are reranked; I found no analysis of bounds under filters.</li>
+</ul>
+<div class="callout mis"><b>Misconception:</b> "32× compression, so 32× faster." Reranking reads full vectors from a slower tier; if most candidates need rerank (small D, bad clusters), the end-to-end win shrinks or vanishes.</div>

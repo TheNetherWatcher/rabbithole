@@ -1,0 +1,8 @@
+<ul>
+<li><strong>Cheap rotations with the same guarantees.</strong> Haar rotations are O(D²); everybody ships Hadamard-style O(D log D) transforms. Whether the full bound survives is studied (arXiv 2605.13810) but not settled in practice.</li>
+<li><strong>Multi-bit optimality vs encoding cost.</strong> Extended RaBitQ claims optimal error per bit; SAQ claims much lower error and much faster encoding. Both are self-reported; no independent benchmark (ANN-Benchmarks / BigANN) run that I could find settles it.</li>
+<li><strong>Inner product on non-normalized data.</strong> The theory is for unit vectors around a centroid; maximum inner product search with varying norms is handled by engineering (BBQ) more than proof.</li>
+<li><strong>Streaming.</strong> Centroids drift; codes are relative to them. Re-encoding cost and bound validity under inserts/deletes are mostly library features, not theorems (cf. arXiv 2512.18335 for general theory).</li>
+<li><strong>End-to-end guarantees.</strong> The bound is per distance estimate; turning it into a recall guarantee for an IVF or graph search (which also misses neighbors in unprobed clusters or unvisited nodes) remains open.</li>
+<li><strong>Fair benchmarking.</strong> Many headline numbers in this space (SAQ, Jasper, vendor blogs, the TurboQuant dispute) come from interested parties.</li>
+</ul>

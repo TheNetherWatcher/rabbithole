@@ -1,0 +1,17 @@
+<div class="pull"><b>~100%</b><span>maximum relative distance error of 4-bit fast-scan PQ/OPQ on most of the paper's six datasets. RaBitQ: at most ~40%.</span></div>
+
+<p>A distance between raw vectors <code>o_r</code> and <code>q_r</code> against a centroid <code>c</code> decomposes exactly:</p>
+<div class="eq">‖o<sub>r</sub> − q<sub>r</sub>‖² = ‖o<sub>r</sub> − c‖² + ‖q<sub>r</sub> − c‖² − 2·‖o<sub>r</sub> − c‖·‖q<sub>r</sub> − c‖·⟨o, q⟩<small>→ in plain terms: two norms you can store or compute once, and one inner product of unit vectors. Everything hard is estimating ⟨o, q⟩.</small></div>
+
+<p><strong>PQ's answer.</strong> Split D into M sub-vectors, run k-means on each to get 2^k centroids (k = 8 by default), store M ids. At query time build M lookup tables of 2^k partial distances, then sum M table entries per code (asymmetric distance computation, ADC). Fast-scan PQ (Faiss <code>PQ32x4fs</code>, ScaNN) sets k = 4 so a 16-entry table fits in a SIMD register, quantizes table entries to uint8, and scores 32 codes per batch.</p>
+<p>What breaks:</p>
+<ul>
+<li><strong>No guarantee.</strong> Codebooks come from k-means, a heuristic. The error depends on how well the data's sub-spaces cluster. On MSong (D=420), fast-scan PQ/OPQ average relative error is 50–75% and max error goes past 200% (Fig. 3 of the paper).</li>
+<li><strong>Biased.</strong> On GIST, OPQ fast-scan's estimated squared distance fits a line of slope 0.72 against the truth: systematic shrinkage, not just noise.</li>
+<li><strong>Rerank by guesswork.</strong> With no error bar, IVF-PQ reranks a fixed 500 / 1,000 / 2,500 candidates. On MSong even 2,500 tops out near 60% recall.</li>
+<li><strong>Space.</strong> The paper's PQ default is M = D/2, k = 8: 2D bits per vector. RaBitQ uses D.</li>
+</ul>
+<figure data-fig="fig3"></figure>
+
+<p>And end to end, inside an IVF index with reranking, look at the MSong panels: the PQ curves stall at low recall however many candidates they rerank, while RaBitQ reaches 90%+.</p>
+<figure data-fig="fig4"></figure>

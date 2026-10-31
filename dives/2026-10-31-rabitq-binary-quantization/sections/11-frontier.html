@@ -1,0 +1,47 @@
+<table>
+<thead>
+<tr>
+<th>Year</th>
+<th>Work</th>
+<th>Contribution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2024 / SIGMOD 2025</td>
+<td><strong>Extended RaBitQ</strong> (<a href="https://arxiv.org/abs/2409.09913" target="_blank" rel="noopener">arXiv 2409.09913</a>)</td>
+<td>B bits per dimension; error falls as ~2^−B; authors claim asymptotic optimality in space vs error. Encoding cost grows with B.</td>
+</tr>
+<tr>
+<td>SIGMOD 2025</td>
+<td><strong>SymphonyQG</strong> (<a href="https://dl.acm.org/doi/10.1145/3709730" target="_blank" rel="noopener">ACM 10.1145/3709730</a>)</td>
+<td>Co-designs RaBitQ codes with a graph index, fast-scan batched scoring on neighbor lists.</td>
+</tr>
+<tr>
+<td>2025 (SIGMOD 2026 per repo)</td>
+<td><strong>SAQ</strong> (<a href="https://arxiv.org/abs/2509.12086" target="_blank" rel="noopener">arXiv 2509.12086</a>)</td>
+<td>PCA + dimension segments + DP bit allocation; reports up to 80% lower error and 80× faster encoding than Extended RaBitQ (self-reported).</td>
+</tr>
+<tr>
+<td>2026</td>
+<td><strong>IVF-RaBitQ on GPU</strong> (<a href="https://arxiv.org/abs/2602.23999" target="_blank" rel="noopener">arXiv 2602.23999</a>)</td>
+<td>GPU build/search, integrated into NVIDIA cuVS.</td>
+</tr>
+<tr>
+<td>2026</td>
+<td><strong>Jasper</strong> (<a href="https://arxiv.org/abs/2601.07048" target="_blank" rel="noopener">arXiv 2601.07048</a>)</td>
+<td>GPU Vamana graph + RaBitQ, streaming inserts/updates; reports up to 1.84× QPS over CAGRA (self-reported).</td>
+</tr>
+<tr>
+<td>2026</td>
+<td><strong>RaBitQ vs TurboQuant</strong> (<a href="https://arxiv.org/abs/2604.19528" target="_blank" rel="noopener">arXiv 2604.19528</a>)</td>
+<td>Symmetric re-run by the RaBitQ group: TurboQuant worse in most settings; same-GPU RaBitQ ~1.8× faster at D = 1536. Partisan source.</td>
+</tr>
+<tr>
+<td>2025</td>
+<td><strong>NVQ</strong> (<a href="https://arxiv.org/abs/2509.18471" target="_blank" rel="noopener">arXiv 2509.18471</a>)</td>
+<td>Learned per-vector non-uniform quantizers; lower reconstruction error than uniform.</td>
+</tr>
+</tbody>
+</table>
+<p>Trend: RaBitQ's ideas (random rotation + stored correction scalars + error-bound pruning) are spreading into KV-cache compression and GPU indexes, and the competition has moved to multi-bit regimes (3–5 bits) where the 1-bit bound is too loose.</p>

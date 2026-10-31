@@ -1,0 +1,22 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cvr{display:grid;grid-template-columns:70px 1fr 48px;gap:8px;align-items:center;margin:6px 0}
+.cvr .tr{height:14px;background:var(--code);border:1px solid var(--line);border-radius:3px;position:relative;overflow:hidden}
+.cvr .tr i{position:absolute;left:0;top:0;bottom:0;width:79.8%;background:var(--accent);border-radius:2px}
+.js .guess.done ~ .cold-viz .cvr .tr i{animation:cvg 1s var(--ease) both;animation-delay:calc(var(--d)*120ms)}
+@keyframes cvg{from{width:0}}
+.cvr b{color:var(--ink);font-variant-numeric:tabular-nums}
+</style>
+<p class="cold-line">A 1,024-number embedding takes 4 KB.</p>
+<p class="cold-line sm">A billion of them take 4 TB of RAM, so vector databases squash each number to one bit: positive or negative. That snaps every vector to the nearest <em>corner of a hypercube</em>. How close is that corner to the original vector?</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+<div class="cv-row"><b>Cosine between a vector and its nearest corner, measured (after a random rotation):</b></div>
+<div class="cvr"><span>D = 128</span><span class="tr"><i style="--d:0"></i></span><b>0.799</b></div>
+<div class="cvr"><span>D = 256</span><span class="tr"><i style="--d:1"></i></span><b>0.798</b></div>
+<div class="cvr"><span>D = 960</span><span class="tr"><i style="--d:2"></i></span><b>0.798</b></div>
+<div class="cvr"><span>D = 1536</span><span class="tr"><i style="--d:3"></i></span><b>0.798</b></div>
+<p class="mini">Always about 37° off, and always by the same amount. That predictability is what RaBitQ turns into an unbiased estimate with an error bar.</p>
+</div>

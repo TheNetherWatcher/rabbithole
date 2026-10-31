@@ -1,0 +1,9 @@
+<ul>
+<li><strong>Milvus <code>IVF_RABITQ</code></strong>: follows the paper's IVF design but adds a separate refine store (SQ6/SQ8/FP16/BF16/FP32) and exposes query bits (<code>rbq_bits_query</code> 0–8). Docs note it relies on hardware popcount (AVX512-VPOPCNTDQ) for speed.</li>
+<li><strong>Lucene / Elasticsearch BBQ</strong>: "developed from insights drawn from" RaBitQ; single centroid, int4 query, 1-bit docs, supports dot product / max inner product, which the original paper did not cover; Elastic reports ~95% memory reduction and needs 3–5× oversampling plus rescoring.</li>
+<li><strong>LanceDB <code>IVF_RQ</code></strong>: 1-bit default, dimension must be divisible by 8; their blog reports 96.2% recall@10 at 5 bits vs 74.8% for unrefined IVF_PQ (vendor benchmark).</li>
+<li><strong>Faiss</strong>: <code>IndexIVFRaBitQ</code> alongside the long-standing PQ fast-scan path (<code>IVF1000(PQ32x4fs,Rflat)</code>); I could not confirm constructor details from official docs.</li>
+<li><strong>cuVS (NVIDIA)</strong>: GPU IVF-RaBitQ; batched popcount maps to GPU integer units.</li>
+<li><strong>Authors' RaBitQ-Library</strong>: IVF, HNSW and SymphonyQG graph integration, multi-bit codes, x86 and ARM SIMD.</li>
+</ul>
+<p>Common deviation: production systems treat the error bound as a hint and still rerank a configured multiple of k against stored higher-precision vectors, rather than relying on the bound alone.</p>
