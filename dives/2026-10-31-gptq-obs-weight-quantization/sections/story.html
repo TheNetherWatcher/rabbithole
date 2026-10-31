@@ -1,0 +1,121 @@
+<style>#story-fig .sf-cap{fill:var(--ink);font:700 17px var(--serif)}#story-fig .sf-lab{fill:var(--mute);font:14px system-ui,sans-serif}#story-fig .sf-big{fill:var(--ink);font:700 30px var(--serif)}#story-fig .sf-mid{fill:var(--ink);font:600 15px system-ui,sans-serif}</style>
+<div class="scrolly">
+<div class="scrolly-fig"><svg id="story-fig" viewBox="0 0 480 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="One row of eight weights rounded alone versus rounded with GPTQ error feedback">
+<text x="20" y="28" class="sf-cap" data-in="1" data-out="2">One row of a layer: 8 weights</text>
+<text x="20" y="28" class="sf-cap" data-in="2" data-out="4">Round-to-nearest: each weight alone</text>
+<text x="20" y="28" class="sf-cap" data-in="4" data-out="7">GPTQ: round one, fix the rest</text>
+<text x="20" y="28" class="sf-cap" data-in="7" data-out="8">Same order, every row</text>
+<line x1="30" y1="310.0" x2="450" y2="310.0" class="s-line" stroke-width="1" stroke-dasharray="4 4" data-out="7"/>
+<text x="452" y="314.0" class="sf-lab" data-out="7">-0.5</text>
+<line x1="30" y1="200.0" x2="450" y2="200.0" class="s-line" stroke-width="1.5" stroke-dasharray="" data-out="7"/>
+<text x="452" y="204.0" class="sf-lab" data-out="7">+0.0</text>
+<line x1="30" y1="90.0" x2="450" y2="90.0" class="s-line" stroke-width="1" stroke-dasharray="4 4" data-out="7"/>
+<text x="452" y="94.0" class="sf-lab" data-out="7">+0.5</text>
+<rect x="50" y="134.0" width="30" height="66.0" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="54" y="89.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="50" y="134.0" width="30" height="66.0" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="4" data-out="7"/>
+<rect x="54" y="89.0" width="22" height="112.0" rx="2" class="f-acc" data-in="4" data-out="7"/>
+<rect x="100" y="134.0" width="30" height="66.0" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="104" y="89.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="100" y="174.9" width="30" height="25.1" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="5" data-out="7"/>
+<rect x="104" y="199.0" width="22" height="2.0" rx="2" class="f-acc" data-in="5" data-out="7"/>
+<rect x="150" y="200.0" width="30" height="22.0" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="154" y="199.0" width="22" height="2.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="150" y="200.0" width="30" height="8.8" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="5" data-out="7"/>
+<rect x="154" y="199.0" width="22" height="2.0" rx="2" class="f-acc" data-in="5" data-out="7"/>
+<rect x="200" y="63.6" width="30" height="136.4" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="204" y="89.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="200" y="46.0" width="30" height="154.0" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="5" data-out="7"/>
+<rect x="204" y="89.0" width="22" height="112.0" rx="2" class="f-acc" data-in="5" data-out="7"/>
+<rect x="250" y="72.4" width="30" height="127.6" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="254" y="89.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="250" y="120.8" width="30" height="79.2" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="6" data-out="7"/>
+<rect x="254" y="89.0" width="22" height="112.0" rx="2" class="f-acc" data-in="6" data-out="7"/>
+<rect x="300" y="200.0" width="30" height="77.0" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="304" y="199.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="300" y="200.0" width="30" height="61.6" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="6" data-out="7"/>
+<rect x="304" y="199.0" width="22" height="112.0" rx="2" class="f-acc" data-in="6" data-out="7"/>
+<rect x="350" y="173.6" width="30" height="26.4" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="354" y="199.0" width="22" height="2.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="350" y="156.0" width="30" height="44.0" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="6" data-out="7"/>
+<rect x="354" y="199.0" width="22" height="2.0" rx="2" class="f-acc" data-in="6" data-out="7"/>
+<rect x="400" y="200.0" width="30" height="96.8" rx="3" class="f-mute" opacity=".55" data-out="7"/>
+<rect x="404" y="199.0" width="22" height="112.0" rx="2" class="f-bad" opacity=".8" data-in="2" data-out="4"/>
+<rect x="400" y="200.0" width="30" height="114.4" rx="3" class="f-none s-acc2" stroke-width="2" stroke-dasharray="3 2" data-in="6" data-out="7"/>
+<rect x="404" y="199.0" width="22" height="112.0" rx="2" class="f-acc" data-in="6" data-out="7"/>
+<path d="M84 140 C 110 110, 130 130, 150 180" class="f-none s-acc2" stroke-width="2.5" data-in="4" data-out="5"/><path d="M144 172 L151 182 L156 170" class="f-none s-acc2" stroke-width="2.5" data-in="4" data-out="5"/>
+<text x="20" y="330" class="sf-mid" data-in="1" data-out="2">grey = full-precision value, grid = what 4 bits can store</text>
+<text x="20" y="330" class="sf-mid" data-in="2" data-out="3">red = nearest grid point. Each error is small.</text>
+<text x="20" y="330" class="sf-mid" data-in="3" data-out="4">But inputs 1 and 2 carry the same signal: both rounded up.</text>
+<text x="20" y="352" class="sf-lab" data-in="3" data-out="4">output error 0.19 (in units of the input variance)</text>
+<text x="20" y="330" class="sf-mid" data-in="4" data-out="5">w₁ rounds up by 0.2, so w₂ is pushed down to 0.11</text>
+<text x="20" y="330" class="sf-mid" data-in="5" data-out="6">each weight rounds its updated value, then passes its error on</text>
+<text x="20" y="330" class="sf-mid" data-in="6" data-out="7">output error on the first 3: 0.02, 9.5× lower than RTN</text>
+<rect x="50" y="70" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="70" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="70" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="70" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="70" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="70" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="70" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="70" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="50" y="106" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="106" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="106" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="106" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="106" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="106" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="106" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="106" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="50" y="142" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="142" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="142" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="142" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="142" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="142" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="142" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="142" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="50" y="178" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="178" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="178" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="178" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="178" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="178" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="178" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="178" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="50" y="214" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="214" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="214" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="214" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="214" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="214" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="214" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="214" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="50" y="250" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="96" y="250" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="142" y="250" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="188" y="250" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="234" y="250" width="36" height="26" rx="4" class="f-acc" opacity="1" data-in="7" data-out="8"/>
+<rect x="280" y="250" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="326" y="250" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="372" y="250" width="36" height="26" rx="4" class="f-mute" opacity="0.45" data-in="7" data-out="8"/>
+<rect x="276" y="62" width="44" height="222" rx="6" class="f-none s-acc2" stroke-width="3" data-in="7" data-out="8"/>
+<text x="20" y="330" class="sf-mid" data-in="7" data-out="8">one inverse-Hessian factor serves all 4096 rows</text>
+<text x="20" y="352" class="sf-lab" data-in="7" data-out="8">column 6 of every row is quantized at once, as a vector op</text>
+<rect x="0" y="0" width="480" height="430" class="f-bg" opacity=".97" data-in="8"/>
+<text x="40" y="80" class="sf-big" data-in="8">4.2 h</text><text x="40" y="106" class="sf-lab" data-in="8">to quantize OPT-175B on one A100</text>
+<text x="40" y="168" class="sf-big" data-in="8">+0.03</text><text x="40" y="194" class="sf-lab" data-in="8">WikiText2 perplexity at 4 bits (175B)</text>
+<text x="40" y="256" class="sf-big" data-in="8">3.24×</text><text x="40" y="282" class="sf-lab" data-in="8">faster decode, 5 GPUs → 1</text>
+<text x="40" y="344" class="sf-big" data-in="8">7300 → 8.68</text><text x="40" y="370" class="sf-lab" data-in="8">3-bit perplexity: RTN vs GPTQ</text>
+</svg></div>
+<div class="scrolly-steps">
+<div class="step"><p class="dropcap">A linear layer is a matrix. Take one row: 8 weights, each a 16-bit number. To store it in 4 bits, every weight has to land on one of 16 grid levels. Here the grid step is 0.5 so you can see it.</p></div>
+<div class="step"><p><b>The obvious way.</b> Round each weight to its nearest level. Every individual error is at most half a step, so this looks safe. It is called round-to-nearest, or RTN.</p></div>
+<div class="step"><p><b>Why it fails.</b> Errors do not stay individual. Inputs 1 and 2 are 90% correlated, so the layer sees w₁ + w₂ ≈ 0.6. RTN stores 1.0. On real models this compounds: OPT-175B at 3 bits goes from perplexity 8.3 to about <b>7,300</b>.</p></div>
+<div class="step"><p><b>The GPTQ move.</b> Quantize column 1, measure its error, then shift the not-yet-quantized weights to cancel it. How much each one moves comes from the inverse Hessian of the layer, built from 128 sample inputs.</p></div>
+<div class="step"><p><b>Error feedback.</b> w₂ is now 0.11, so it rounds to 0. Together, 0.5 + 0 is much closer to 0.6 than 1.0 was. Each column passes its leftover error to the columns on its right.</p></div>
+<div class="step"><p><b>The result.</b> Same grid, same bits, different choices. On this toy the output error drops from 0.19 to 0.02, which is the exact best possible answer. Brute force over all 125 combinations finds the same one.</p></div>
+<div class="step"><p><b>The scale trick.</b> The older method (OBQ) picked a greedy order per row, so every row needed its own inverse-Hessian updates. GPTQ uses one left-to-right order for all rows, so one Cholesky factor serves the whole matrix, and work drops by a factor of the row count.</p></div>
+<div class="step"><p><b>What that buys.</b> A 175-billion-parameter model is quantized in hours with almost no loss, and decode gets faster because each token reads 4× fewer bytes.</p></div>
+</div>
+</div>

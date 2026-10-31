@@ -1,0 +1,17 @@
+<p>Run GPTQ's Algorithm 1 on one synthetic layer in under a second, numpy only. The script is in this dive folder as <code>gptq_toy.py</code>.</p>
+<pre><code>python3 gptq_toy.py
+# 4-bit  RTN rel. output error 0.0146   GPTQ 0.0028   ratio 5.2x
+# 3-bit  RTN rel. output error 0.0647   GPTQ 0.0138   ratio 4.7x
+
+python3 gptq_toy.py --corr 0.0
+# 4-bit  RTN rel. output error 0.0146   GPTQ 0.0138   ratio 1.1x
+# 3-bit  RTN rel. output error 0.0641   GPTQ 0.0603   ratio 1.1x</code></pre>
+<p>What it does: a 256 × 512 layer, 4096 calibration tokens whose features follow an AR(1) process with correlation <code>--corr</code>, plus 4 outlier channels scaled 20×. It quantizes with per-row min-max grids, once by RTN and once with damped-Hessian Cholesky feedback and 128-column lazy blocks, and reports relative output error ‖(W − Q)X‖² / ‖WX‖².</p>
+<h3>Things to try</h3>
+<ol>
+<li><b>Correlation is the fuel.</b> Sweep <code>--corr 0 0.5 0.9 0.99</code>. The GPTQ/RTN ratio grows with correlation; at 0 the inverse Hessian is diagonal and the update moves nothing.</li>
+<li><b>Damping.</b> Change <code>damp=0.01</code> to 1e-6 and to 1.0 in <code>gptq()</code>. Large damping makes H look diagonal and GPTQ drifts toward RTN.</li>
+<li><b>Calibration overfitting.</b> Compute the error on a second, freshly drawn X with a different <code>--seed</code> (or a different <code>--corr</code>) than the one used to build H. The gap is the toy version of §9's calibration problem.</li>
+<li><b>Act-order.</b> Permute columns by decreasing <code>diag(H)</code> before the loop and un-permute after. The outlier channels move to the front; compare.</li>
+<li><b>The 3-weight trace.</b> <code>python3 trace_example.py</code> prints every intermediate value of §5's example and checks it against brute force.</li>
+</ol>

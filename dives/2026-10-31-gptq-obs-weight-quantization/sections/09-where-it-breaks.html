@@ -1,0 +1,27 @@
+<h3>Outlier features</h3>
+<p>Past ~6.7B parameters, transformers develop a handful of hidden dimensions with activations 10–100× larger than the rest, present in most layers and most tokens (Dettmers et al., LLM.int8()). For weight-only quantization they make H extremely skewed: a few columns dominate the output error, and a per-row min-max grid wastes levels. The figure shows outliers emerging as models get better (lower C4 perplexity):</p>
+<figure data-fig="int8-outliers"></figure>
+<p>GPTQ copes better than RTN, since error from outlier columns gets pushed to other columns, but act-order and groups exist largely because of this. Rotation methods (QuIP#, QuaRot, SpinQuant) attack it head-on by spreading outliers across all dimensions.</p>
+
+<h3>Small models and low bits</h3>
+<p>3-bit GPTQ on OPT-125M: 27.65 → 53.85 perplexity; OPT-1.3B: 14.63 → 20.97. A 2025 study of Qwen3 reports bigger losses than older model families at the same bit width (e.g. Qwen3-8B C4 perplexity 10.4 → 23.8 with 3-bit AWQ g128), consistent with the idea that models trained on more tokens use their precision more fully. <i>Flag: from a single study.</i></p>
+
+<h3>Calibration overfitting</h3>
+<div data-guess="calib"></div>
+<p>GPTQ fits the layer to 128 sequences of calibration text. "Quantization Hurts Reasoning?" (COLM 2025) found the calibration domain affects GPTQ but barely affects other methods: on DeepSeek-R1-Distill-Qwen-1.5B at 3 bits (g128), GPTQ averaged <b>28.3</b> with WikiText2 calibration and <b>38.1</b> with math calibration (BF16: 48.7). AWQ moved only +1.8. On BLOOM-7B, calibrating on one dataset improved perplexity there and worsened it elsewhere (arXiv 2309.02784). The more exact the fit, the more it fits whatever you gave it.</p>
+
+<h3>Perplexity hides capability loss</h3>
+<ul>
+<li>The same reasoning study: 3-bit GPTQ on the 8B Llama distill drops AIME-120 from 33.3 to 23.3 and GPQA-Diamond from 49.5 to 39.1. 4-bit losses were much smaller, roughly −0.4 to −3.9 points.</li>
+<li>Instruction following and hallucination detection degrade before perplexity shows it (Lee et al., IJCAI 2025, arXiv 2409.11055); in that study AWQ degraded less than GPTQ and FP8 was most robust.</li>
+<li>Trust benchmarks: 4-bit preserved trustworthiness on 13B Llama-2 / Vicuna; 3-bit caused significant drops (Hong et al., "Decoding Compressed Trust", 2024).</li>
+</ul>
+
+<h3>Numerical failure</h3>
+<p>Without Cholesky and damping, H⁻¹ goes indefinite in some layers of multi-billion models. Layers with dead inputs (all-zero features in X) make H singular. Implementations zero those columns or rely on damping; a too-small calibration set (N &lt; d<sub>col</sub>) guarantees a rank-deficient H.</p>
+
+<h3>Misconceptions</h3>
+<div class="callout mis"><b>"GPTQ makes inference compute faster."</b> No. Weights are expanded to FP16 before the multiply; the paper notes there's no FP16×INT4 hardware path. The win is bytes moved, which matters at small batch. At large batch the matmul becomes compute-bound and the dequant work can make W4A16 slower than FP16.</div>
+<div class="callout mis"><b>"Same perplexity means same model."</b> Perplexity on WikiText2 is an average over easy tokens; reasoning chains, code and long contexts fail first.</div>
+<div class="callout mis"><b>"GPTQ is optimal."</b> Each step is optimal given the earlier choices, and the overall result is a greedy approximation of an NP-hard integer least-squares problem. Better solvers exist (§11).</div>
+<div class="callout gotcha"><b>Gotcha:</b> act-order + groups without static grouping makes kernels read scales through <code>g_idx</code> indirection; some backends silently fall back to slower paths.</div>

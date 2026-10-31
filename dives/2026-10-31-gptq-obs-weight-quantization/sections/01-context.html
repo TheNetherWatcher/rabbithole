@@ -1,0 +1,8 @@
+<ul>
+<li><b>Linear layer</b>: output <code>Y = W X</code>, with <code>W</code> of shape d<sub>row</sub> × d<sub>col</sub> (e.g. 4096 × 4096) and <code>X</code> holding one column per token. A transformer block has 6–7 of these (Q, K, V, O, up, gate, down). <a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani et al. 2017</a></li>
+<li><b>Uniform quantization</b>: a b-bit grid has 2<sup>b</sup> levels <code>scale·(q − zero)</code>, q ∈ {0…2<sup>b</sup>−1}. Scale and zero are chosen per row or per group of g weights. <a href="https://arxiv.org/abs/2103.13630" target="_blank" rel="noopener">Gholami et al. survey</a></li>
+<li><b>Post-training quantization (PTQ)</b>: quantize a trained model with a little calibration data and no retraining, as opposed to quantization-aware training.</li>
+<li><b>Weight-only vs weight+activation</b>: GPTQ is weight-only (W4A16): weights are stored in 4 bits and expanded back to FP16 just before the multiply.</li>
+<li><b>Hessian</b>: the matrix of second derivatives of a loss. For a quadratic loss it fully describes how errors in different weights interact.</li>
+<li><b>Decode is memory-bound</b>: at batch 1, generating a token reads every weight once and does ~2 FLOPs per weight, so time ≈ bytes / memory bandwidth. <a href="https://arxiv.org/abs/2210.17323" target="_blank" rel="noopener">GPTQ §6</a></li>
+</ul>

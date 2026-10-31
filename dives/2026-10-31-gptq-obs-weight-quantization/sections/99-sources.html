@@ -1,0 +1,40 @@
+<h3>Papers</h3>
+<ul>
+<li>Frantar, Ashkboos, Hoefler, Alistarh. <a href="https://arxiv.org/abs/2210.17323" target="_blank" rel="noopener">GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</a>. ICLR 2023. (CC BY 4.0)</li>
+<li>Frantar, Singh, Alistarh. <a href="https://arxiv.org/abs/2208.11580" target="_blank" rel="noopener">Optimal Brain Compression (OBQ)</a>. NeurIPS 2022.</li>
+<li>Hassibi, Stork. <a href="https://papers.nips.cc/paper_files/paper/1992/file/303ed4c69846ab36c2904d3ba8573050-Paper.pdf" target="_blank" rel="noopener">Second Order Derivatives for Network Pruning: Optimal Brain Surgeon</a>. NIPS 5, 1992.</li>
+<li>Dettmers et al. <a href="https://arxiv.org/abs/2208.07339" target="_blank" rel="noopener">LLM.int8()</a>. NeurIPS 2022.</li>
+<li>Xiao et al. <a href="https://arxiv.org/abs/2211.10438" target="_blank" rel="noopener">SmoothQuant</a>. ICML 2023.</li>
+<li>Lin et al. <a href="https://arxiv.org/abs/2306.00978" target="_blank" rel="noopener">AWQ</a>. MLSys 2024.</li>
+<li>Chee et al. <a href="https://arxiv.org/abs/2307.13304" target="_blank" rel="noopener">QuIP</a>. NeurIPS 2023.</li>
+<li>Tseng et al. <a href="https://arxiv.org/abs/2402.04396" target="_blank" rel="noopener">QuIP#</a>. ICML 2024.</li>
+<li>Tseng et al. <a href="https://arxiv.org/abs/2406.11235" target="_blank" rel="noopener">QTIP</a>. NeurIPS 2024.</li>
+<li>Liu et al. <a href="https://arxiv.org/abs/2405.16406" target="_blank" rel="noopener">SpinQuant</a>. ICLR 2025.</li>
+<li>Ashkboos et al. <a href="https://arxiv.org/abs/2404.00456" target="_blank" rel="noopener">QuaRot</a>. NeurIPS 2024.</li>
+<li><a href="https://arxiv.org/abs/2509.23202" target="_blank" rel="noopener">Bridging the Gap Between Promise and Performance for Microscaling FP4 Quantization (MR-GPTQ)</a>. ICLR 2026.</li>
+<li><a href="https://arxiv.org/abs/2504.04823" target="_blank" rel="noopener">Quantization Hurts Reasoning? An Empirical Study on Quantized Reasoning Models</a>. COLM 2025.</li>
+<li>Lee et al. <a href="https://arxiv.org/abs/2409.11055" target="_blank" rel="noopener">Exploring the Trade-Offs: Quantization Methods, Task Difficulty, and Model Size in LLMs</a>. IJCAI 2025.</li>
+<li>Hong et al. <a href="https://arxiv.org/abs/2403.15447" target="_blank" rel="noopener">Decoding Compressed Trust</a>. 2024.</li>
+<li>Jaiswal et al. <a href="https://arxiv.org/abs/2310.01382" target="_blank" rel="noopener">Compressing LLMs: The Truth is Rarely Pure and Never Simple</a>. ICLR 2024.</li>
+<li><a href="https://arxiv.org/abs/2309.02784" target="_blank" rel="noopener">On the impact of calibration data in post-training quantization and pruning</a>. 2023.</li>
+<li><a href="https://arxiv.org/abs/2505.02214" target="_blank" rel="noopener">An Empirical Study of Qwen3 Quantization</a>. 2025.</li>
+<li><a href="https://arxiv.org/abs/2512.24124" target="_blank" rel="noopener">OptRot</a>. 2025.</li>
+<li><a href="https://arxiv.org/abs/2601.09555" target="_blank" rel="noopener">MXFP post-training quantization benchmark</a>. 2026.</li>
+</ul>
+<h3>Code and docs</h3>
+<ul>
+<li><a href="https://github.com/IST-DASLab/gptq" target="_blank" rel="noopener">IST-DASLab/gptq</a> (Apache-2.0), reference implementation, <code>--act-order</code>, <code>--true-sequential</code></li>
+<li><a href="https://huggingface.co/docs/transformers/main/en/quantization/gptq" target="_blank" rel="noopener">Transformers GPTQ guide</a></li>
+<li><a href="https://github.com/ModelCloud/GPTQModel" target="_blank" rel="noopener">GPT-QModel</a> · <a href="https://github.com/AutoGPTQ/AutoGPTQ" target="_blank" rel="noopener">AutoGPTQ</a> (archived Apr 2025; packing format in <code>qlinear_cuda.py</code>)</li>
+<li><a href="https://github.com/IST-DASLab/marlin" target="_blank" rel="noopener">Marlin</a> FP16×INT4 kernel</li>
+<li><a href="https://github.com/turboderp-org/exllamav2" target="_blank" rel="noopener">ExLlamaV2</a> · <a href="https://github.com/mit-han-lab/llm-awq" target="_blank" rel="noopener">llm-awq</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/features/quantization/index.html" target="_blank" rel="noopener">vLLM quantization support matrix</a></li>
+<li><a href="https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md" target="_blank" rel="noopener">llama.cpp quantize README</a> (k-quant bits per weight)</li>
+</ul>
+<h3>Not verified</h3>
+<ul>
+<li>Transformers <code>GPTQConfig</code> parameter names beyond <code>bits</code>, <code>dataset</code>, <code>tokenizer</code>, <code>backend</code>.</li>
+<li>The repo's act-order numbers (e.g. OPT-66B 3-bit 14.16 → 9.95) were seen only in search snippets.</li>
+<li>Qwen3 per-size MMLU drops; MXFP4/NVFP4 and KV-cache quantization trend claims (abstract/snippet level).</li>
+<li>Output-length findings for quantized reasoning models conflict across sources.</li>
+</ul>

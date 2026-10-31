@@ -1,0 +1,33 @@
+<p>Since 2023 the frontier moved below 4 bits, and the main lesson is that <b>GPTQ's rounding loop survived; its inputs changed</b>. Rotate the weights first, quantize several weights jointly instead of one scalar at a time, and keep error feedback inside.</p>
+<table>
+<thead><tr><th>Work</th><th>Contribution</th><th>Headline number</th></tr></thead>
+<tbody>
+<tr><td><a href="https://arxiv.org/abs/2306.00978" target="_blank" rel="noopener">AWQ</a><br><small>MLSys 2024 (best paper)</small></td><td>Protect ~1% salient channels by scaling, chosen from activation statistics; no reconstruction</td><td>W4A16 kernels + TinyChat; Llama-2-7B 4-bit 6.15 vs FP16 5.47 (ctx 2048, as reported in QuIP#)</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2307.13304" target="_blank" rel="noopener">QuIP</a><br><small>NeurIPS 2023</small></td><td>Incoherence processing (random orthogonal rotations) + LDLQ, which it shows is equivalent to GPTQ's rounding</td><td>Llama-2-70B 2-bit: 6.33 vs OPTQ 123.9 (FP16 3.32)</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2402.04396" target="_blank" rel="noopener">QuIP#</a><br><small>ICML 2024</small></td><td>Randomized Hadamard transform + E8 lattice codebook (8 weights jointly) + fine-tuning</td><td>Llama-2-70B 2-bit: 3.91 (FP16 3.12), ctx 4096</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2406.11235" target="_blank" rel="noopener">QTIP</a><br><small>NeurIPS 2024</small></td><td>Trellis-coded quantization in &gt;100 dimensions, decoded in ~2 instructions per weight</td><td>Llama-2-70B 2-bit 3.78, 3-bit 3.26</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2405.16406" target="_blank" rel="noopener">SpinQuant</a><br><small>ICLR 2025</small></td><td>Learns the rotations (Cayley SGD) instead of drawing them at random</td><td>Llama-2-7B W4A4KV4: 2.9-point zero-shot gap; random rotations vary by up to 13 points</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2509.23202" target="_blank" rel="noopener">MR-GPTQ</a><br><small>ICLR 2026</small></td><td>GPTQ adapted to microscaled FP4 formats (MXFP4 / NVFP4)</td><td>Narrows the MXFP4 gap toward NVFP4 <i>(abstract-level claim)</i></td></tr>
+</tbody></table>
+
+<h3>Dissected: QuIP → QuIP#, incoherence</h3>
+<p><b>Problem.</b> GPTQ-style rounding works badly when a few weights or a few Hessian directions are huge: the grid scale is set by outliers and the error lands where it hurts. <b>Mechanism.</b> Multiply W on both sides by random orthogonal matrices (U W Vᵀ) and transform H to match. The layer output is unchanged in exact arithmetic, but now every weight is a mix of many, so magnitudes are roughly Gaussian and no direction dominates ("incoherence"). QuIP proved its LDLQ rounding is the same as GPTQ's loop, then added the rotations; QuIP# replaced the Kronecker rotations with a fast randomized Hadamard transform (O(n log n)) and rounded groups of 8 weights to the E8 lattice, the densest packing in 8 dimensions.</p>
+<figure data-fig="quipsharp-overview"></figure>
+<p>Why lattices: once weights are near-Gaussian, the question is which codebook minimizes MSE per bit. The paper's comparison shows E8-based codebooks beat scalar grids at the same rate:</p>
+<figure data-fig="quipsharp-lattice"></figure>
+<p><b>Limits.</b> The inverse transforms run at inference time (a Hadamard per layer), and the authors call their fine-tuning "almost certainly not optimal".</p>
+
+<h3>Dissected: QTIP, trellis codes</h3>
+<p><b>Problem.</b> Vector quantization gets better with dimension, but a codebook for d dimensions at 2 bits per weight has 2<sup>2d</sup> entries: E8 at 2 bits is already 65,536 entries. <b>Mechanism.</b> Trellis-coded quantization (from communications) represents a long sequence of weights as a walk through a small state machine; each step emits one value and shifts in k new bits. Viterbi search finds the best walk, giving effective dimension in the hundreds at linear cost. QTIP's "bitshift trellis" makes each state's value computable from its index with a few instructions (no lookup table), so decode stays fast on GPUs.</p>
+<figure data-fig="qtip-trellis"></figure>
+<p>On Llama-2 it pulls 2-bit models close to the FP16 curve at equal memory:</p>
+<figure data-fig="qtip-plot"></figure>
+<p><b>Limits</b> (from the paper): the pure lookup variant needs a 32 KB table, too large for GPU L1; the computed codes can't be fine-tuned; Hessian-based rounding underperformed on Llama 3.</p>
+
+<h3>Where the action moved</h3>
+<ul>
+<li><b>Hardware formats</b>: Blackwell's NVFP4 and OCP MXFP4 put 4-bit floats with block scales into tensor cores, so W4A4 can speed up compute, not just memory. A 2026 benchmark (arXiv 2601.09555) reports 8-bit MXFP essentially lossless and 4-bit still noticeably lossy <i>(snippet-level)</i>.</li>
+<li><b>KV-cache quantization</b> for long contexts (KVQuant, rotation-based KV methods): weight memory is solved enough that cache memory now dominates at long context.</li>
+<li><b>Evaluation</b>: the reasoning and calibration studies in §9 shifted the question from "what perplexity?" to "what breaks on hard tasks?"</li>
+</ul>
+<div class="callout flag">Comparisons across papers use different context lengths (2048 vs 4096) and setups; e.g. AQLM on Llama-2-7B 2-bit is 6.93 in QuIP# and 6.64 in QTIP. Compare within a table, not across.</div>

@@ -1,0 +1,23 @@
+<svg viewBox="0 0 820 230" xmlns="http://www.w3.org/2000/svg">
+<rect x="14" y="60" width="146" height="78" rx="8" class="f-panel s-line" stroke-width="2"/>
+<text x="87" y="96" class="t-ink" font-size="14" text-anchor="middle">H = 2XXᵀ + λI</text>
+<text x="87" y="120" class="t-mute" font-size="12" text-anchor="middle">from 128 × 2048 tokens</text>
+<path d="M162 99 H174" class="s-mute" stroke-width="2"/>
+<rect x="176" y="60" width="146" height="78" rx="8" class="f-panel s-line" stroke-width="2"/>
+<text x="249" y="96" class="t-ink" font-size="14" text-anchor="middle">U = chol(H⁻¹)ᵀ</text>
+<text x="249" y="120" class="t-mute" font-size="12" text-anchor="middle">computed once</text>
+<path d="M324 99 H336" class="s-mute" stroke-width="2"/>
+<rect x="338" y="60" width="146" height="78" rx="8" class="f-panel s-acc" stroke-width="2"/>
+<text x="411" y="96" class="t-ink" font-size="14" text-anchor="middle">q = quant(w_j)</text>
+<text x="411" y="120" class="t-mute" font-size="12" text-anchor="middle">per column j</text>
+<path d="M486 99 H498" class="s-mute" stroke-width="2"/>
+<rect x="500" y="60" width="146" height="78" rx="8" class="f-panel s-acc" stroke-width="2"/>
+<text x="573" y="96" class="t-ink" font-size="14" text-anchor="middle">e = (w_j − q)/U_jj</text>
+<text x="573" y="120" class="t-mute" font-size="12" text-anchor="middle">scaled error</text>
+<path d="M648 99 H660" class="s-mute" stroke-width="2"/>
+<rect x="662" y="60" width="146" height="78" rx="8" class="f-panel s-acc" stroke-width="2"/>
+<text x="735" y="96" class="t-ink" font-size="14" text-anchor="middle">w_{>j} −= e·U_j,>j</text>
+<text x="735" y="120" class="t-mute" font-size="12" text-anchor="middle">fold into the rest</text>
+<path d="M738 140 V180 H400 V140" class="f-none s-acc2" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="570" y="200" class="t-mute" font-size="12" text-anchor="middle">next column (block of 128, then one lazy update to the rest)</text>
+<text x="14" y="34" class="t-ink" font-size="16" font-weight="700">GPTQ inner loop (Algorithm 1)</text></svg>

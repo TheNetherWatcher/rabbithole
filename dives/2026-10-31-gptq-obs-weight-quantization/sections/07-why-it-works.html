@@ -1,0 +1,21 @@
+<h3>The core insight</h3>
+<p>Rounding errors only matter through the layer's output, and the output only sees the weights through XXᵀ. When input features are correlated, many different weight vectors give nearly the same output. So there's slack: an error in one weight can be cancelled by moving others along the directions the inputs can't tell apart. RTN ignores that slack. GPTQ uses it greedily, one column at a time, with the exact least-squares correction.</p>
+<p>The corollary is testable: <b>if the inputs are uncorrelated, GPTQ can't beat RTN</b>. With diagonal H, H⁻¹<sub>:,q</sub> is zero off the diagonal, so the update moves nothing. The toy in §13 shows it: 5.2× lower output error than RTN with correlated inputs, 1.1× with independent ones.</p>
+<div data-guess="why"></div>
+<h3>Why the shortcuts don't cost accuracy</h3>
+<ul>
+<li><b>Fixed order</b>: greedy OBQ picks easy weights first, so the hardest weights come last, when almost nothing is left to absorb their error. On big layers the two effects roughly cancel. The paper's OBQ vs GPTQ comparison on small models (BERT, OPT-125M) shows close results.</li>
+<li><b>Layer-wise proxy</b>: the method processes block ℓ using inputs from the already-quantized blocks before it, so each layer partly corrects for upstream error. The proxy is good enough at 4 bits on large models (+0.03 perplexity on OPT-175B) and noticeably worse at 3 bits on small ones.</li>
+<li><b>Big models are easier</b>: wider layers mean more columns to share each error, and more redundancy in the inputs. That's why the 3-bit gap shrinks from +6.3 perplexity at OPT-1.3B to +0.34 at OPT-175B.</li>
+</ul>
+<h3>Ablation: remove each piece</h3>
+<table>
+<thead><tr><th>Remove</th><th>What breaks</th></tr></thead>
+<tbody>
+<tr><td>Error feedback (update other weights)</td><td>You get RTN: OPT-175B 3-bit goes from 8.68 to ~7,300 perplexity.</td></tr>
+<tr><td>Shared column order</td><td>Back to OBQ: per-row inverses, O(d<sub>row</sub>·d<sub>col</sub>³), infeasible at 175B.</td></tr>
+<tr><td>Cholesky reformulation</td><td>Repeated Schur updates drift; H⁻¹ goes indefinite in some layers of multi-billion models, producing wrong-sign updates and blown-up weights.</td></tr>
+<tr><td>Damping</td><td>Dead or duplicate input features make H singular; Cholesky fails or gives huge corrections.</td></tr>
+<tr><td>Lazy batching</td><td>Same answer, ~10× slower on big models (memory-bound rank-1 updates).</td></tr>
+<tr><td>Sequential block-by-block inputs</td><td>Each layer optimizes against inputs the quantized model will never see; errors compound across 96 layers.</td></tr>
+</tbody></table>

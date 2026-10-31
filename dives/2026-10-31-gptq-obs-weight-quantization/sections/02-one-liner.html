@@ -1,0 +1,9 @@
+<blockquote>"GPTQ rounds weights to 4 bits, but compensates the error using second-order information."</blockquote>
+<p>True, and it hides five things:</p>
+<ol>
+<li><b>The loss isn't the model's loss.</b> GPTQ minimizes each layer's own output error ‖WX − ŴX‖² on calibration inputs, one layer at a time. The model-level objective never appears. Why this proxy works, and when it doesn't, is §7 and §9.</li>
+<li><b>The "Hessian" is just the input covariance.</b> For that layer loss, H = 2XXᵀ. It doesn't depend on the weights at all, which is what makes the whole scheme cheap.</li>
+<li><b>The speed-up came from giving up something.</b> The predecessor (OBQ) chose the best weight to quantize next. GPTQ throws that away and goes left to right. That one change turns O(d<sub>row</sub>·d<sub>col</sub>³) into O(d<sub>col</sub>³): ~4000× less work on a 4096-wide layer.</li>
+<li><b>Numerics nearly killed it.</b> Updating H⁻¹ thousands of times makes it indefinite on models above a few billion parameters. The fix is a Cholesky factor computed once, plus 1% damping.</li>
+<li><b>It does not make math faster.</b> The model still multiplies in FP16. The speed-up is purely from moving 4× fewer bytes, so it shrinks as batch size grows.</li>
+</ol>

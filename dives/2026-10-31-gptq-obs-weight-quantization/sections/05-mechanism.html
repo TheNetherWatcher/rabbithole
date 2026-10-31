@@ -1,0 +1,71 @@
+<h3>Setup: one layer, as GPTQ sees it</h3>
+<p>GPTQ walks the model one transformer block at a time. For block ℓ it runs the 128 calibration sequences (2048 tokens each, from C4) through the <i>already-quantized</i> blocks 1…ℓ−1, captures the inputs X to each linear layer in block ℓ, and quantizes those layers. Then it moves on. Peak memory is one block plus its activations, which is how 175B fits on one 80 GB GPU.</p>
+<p>For one linear layer with weight W (d<sub>row</sub> × d<sub>col</sub>) and inputs X (d<sub>col</sub> × N tokens):</p>
+<pre><code>H    = 2·X·Xᵀ                          # d_col × d_col, same for every row of W
+H   += 0.01 · mean(diag(H)) · I         # damping
+U    = cholesky(inverse(H)).T           # upper triangular, computed once
+for each block of 128 columns:
+    for each column j in the block:
+        q      = quant(W[:, j])         # round the whole column (all rows at once)
+        err    = (W[:, j] - q) / U[j, j]
+        W[:, j+1:block_end] -= err ⊗ U[j, j+1:block_end]   # fix the rest of the block now
+        save err
+    W[:, block_end:] -= Err_block · U[block, block_end:]   # one big update for everything to the right</code></pre>
+<figure data-fig="own-loop"></figure>
+
+<h3>Traced: one row, three weights</h3>
+<p>Take a tiny row w = [0.30, 0.30, −0.10] on a grid with step 0.5 (levels …, −0.5, 0, 0.5, …). Inputs 1 and 2 are 90% correlated, input 3 weakly correlated with both. The normalized Hessian and the factor GPTQ precomputes:</p>
+<pre><code>H = [[1.0, 0.9, 0.3],          U = chol(H⁻¹)ᵀ = [[2.320, -2.155,  0.166],
+     [0.9, 1.0, 0.4],                           [0.000,  1.091, -0.436],
+     [0.3, 0.4, 1.0]]                           [0.000,  0.000,  1.000]]</code></pre>
+<p>Layer output error for a choice ŵ is (w − ŵ)ᵀ H (w − ŵ). Step through it:</p>
+<div class="widget" id="mech-w">
+<svg viewBox="0 0 480 236" role="img" aria-label="Three weights being quantized by GPTQ step by step">
+  <line x1="30" y1="40" x2="460" y2="40" class="s-line" stroke-dasharray="4 4"/>
+  <line x1="30" y1="120" x2="460" y2="120" class="s-line" stroke-width="1.5"/>
+  <line x1="30" y1="200" x2="460" y2="200" class="s-line" stroke-dasharray="4 4"/>
+  <text x="4" y="44" class="t-mute" font-size="16">+0.5</text><text x="10" y="124" class="t-mute" font-size="16">0</text>
+  <g id="mech-bars"></g>
+</svg>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<script>
+(function(){
+  var S=[
+   {w:[.30,.30,-.10],q:[null,null,null],t:'Start: w = [0.30, 0.30, −0.10]. Grey bars are the current (possibly updated) values.'},
+   {w:[.30,.30,-.10],q:[.5,.5,0],rtn:1,t:'<b>RTN</b> rounds each alone: [0.5, 0.5, 0]. Inputs 1 and 2 move together, so their +0.2 errors add. Output error = <b>0.190</b>.'},
+   {w:[.30,.30,-.10],q:[.5,null,null],t:'<b>GPTQ, column 1.</b> 0.30 → 0.5. Scaled error e = (0.30 − 0.5)/2.320 = −0.086.'},
+   {w:[.30,.114,-.086],q:[.5,null,null],t:'Update the rest: w₂ −= e·(−2.155) → 0.30 − 0.186 = <b>0.114</b>; w₃ −= e·0.166 → <b>−0.086</b>. Input 2 now compensates for input 1.'},
+   {w:[.30,.114,-.086],q:[.5,0,null],t:'<b>Column 2.</b> 0.114 → 0. e = 0.114/1.091 = 0.105. w₃ −= 0.105·(−0.436) → <b>−0.040</b>.'},
+   {w:[.30,.114,-.040],q:[.5,0,0],t:'<b>Column 3.</b> −0.040 → 0. Result [0.5, 0, 0]. Output error = <b>0.020</b>, 9.5× lower than RTN, and equal to the brute-force best of all 125 grid combinations.'}
+  ];
+  var g=document.getElementById('mech-bars'),i=0,ns='http://www.w3.org/2000/svg';
+  function rect(x,v,cls,extra){var r=document.createElementNS(ns,'rect'),h=v*160;r.setAttribute('x',x);r.setAttribute('y',120-Math.max(h,0)-(extra?1:0));r.setAttribute('width',extra?44:60);r.setAttribute('height',Math.abs(h)+(extra?2:0));r.setAttribute('rx',4);r.setAttribute('class',cls);g.appendChild(r);}
+  function txt(x,y,s){var t=document.createElementNS(ns,'text');t.setAttribute('x',x);t.setAttribute('y',y);t.setAttribute('class','t-ink');t.setAttribute('font-size','19');t.setAttribute('text-anchor','middle');t.textContent=s;g.appendChild(t);}
+  function draw(){
+    var s=S[i];g.innerHTML='';
+    s.w.forEach(function(v,k){var x=70+k*130,qq=s.q[k];rect(x,v,'f-mute');if(qq!==null)rect(x+8,qq,s.rtn?'f-bad':'f-acc',1);var hi=Math.max(v,qq||0,0),lo=Math.min(v,qq||0,0);txt(x+30,112-hi*160,v.toFixed(2)+(qq!==null?' → '+qq.toFixed(1):''));txt(x+30,lo<0?138-lo*160:138,'w'+'₁₂₃'[k]);});
+    document.getElementById('mech-info').innerHTML=s.t;
+    document.getElementById('mech-n').textContent='STEP '+(i+1)+' / '+S.length;
+    document.getElementById('mech-prev').disabled=i===0;document.getElementById('mech-next').disabled=i===S.length-1;
+  }
+  document.getElementById('mech-prev').onclick=function(){if(i>0){i--;draw();}};
+  document.getElementById('mech-next').onclick=function(){if(i<S.length-1){i++;draw();}};
+  draw();
+})();
+</script>
+<p class="mini">Numbers from <code>trace_example.py</code> in this folder.</p>
+
+<h3>What happens in a real layer</h3>
+<p>The same loop runs on whole columns: <code>W[:, j]</code> has 4096 entries (one per output row), so "quantize column j" is a vector round and "update the rest" is a rank-1 update of a 4096 × (remaining) matrix. The paper's Figure 2 draws exactly this: the Cholesky factor of H⁻¹ on the left, the current block of 128 columns in the middle, and the columns to the right that receive the lazy update.</p>
+<figure data-fig="fig2"></figure>
+<h3>Grouping and act-order inside the loop</h3>
+<ul>
+<li><b>Groups</b>: with group size g = 128, each run of 128 input columns gets its own scale and zero per row. GPTQ computes them <i>when it reaches the group</i>, from the already-updated weights, so the grid fits the compensated values. Cost: ~0.15 extra bits per weight at g128 (FP16 scale + zero per 128 weights).</li>
+<li><b>Act-order</b> (repo flag <code>--act-order</code>, not in the paper): permute columns by decreasing diag(H), i.e. input activation energy, before the loop and un-permute after. Big-activation columns get quantized first, while many columns remain to absorb their error. The repo reports it "dramatically improves accuracy on the OPT-66B outlier model." With groups it stores a <code>g_idx</code> map from column to group, which some kernels handle more slowly.</li>
+</ul>

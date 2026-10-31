@@ -1,0 +1,14 @@
+<pre><code>1990  Optimal Brain Damage (LeCun et al.)     prune by diagonal Hessian saliency
+1992  Optimal Brain Surgeon (Hassibi, Stork)  full inverse Hessian; prune 1 weight, update the rest
+ ...  Floyd–Steinberg dithering (1976)        same error-diffusion idea, in images
+2020  AdaRound (Nagel et al.)                 learn up/down rounding per weight, layer-wise
+2021  BRECQ                                    block-wise reconstruction
+2022  OBQ / Optimal Brain Compression          OBS for quantization, greedy per row, O(d_row·d_col³)
+2022  LLM.int8(), ZeroQuant                    8-bit LLMs; outlier features; RTN baselines
+2022  GPTQ (ICLR 2023)                         fixed order + Cholesky + lazy batches → 175B in 4 h
+2023  SparseGPT                                same machinery for 50% pruning
+2023  AWQ, SmoothQuant                         activation-aware scaling instead of feedback
+2023  QuIP                                     incoherence rotations; LDLQ ≡ GPTQ rounding
+2024  QuIP#, AQLM, QuaRot, QTIP, SpinQuant     Hadamard / learned rotations, vector & trellis codes
+2025+ MR-GPTQ, NVFP4/MXFP4                      GPTQ adapted to hardware 4-bit floats</code></pre>
+<p>The through-line: a quadratic model of the loss, one weight fixed at a time, and the rest re-solved in closed form. GPTQ made it scale by sharing work across rows; its successors made the thing being rounded easier to round.</p>

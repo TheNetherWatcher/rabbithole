@@ -1,0 +1,15 @@
+<svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg">
+<text x="20" y="28" class="t-ink" font-size="16" font-weight="700">Bytes read per decoded token, 70B-parameter model</text>
+<text x="20" y="84" class="t-mute" font-size="14">FP16</text>
+<rect x="120" y="60" width="532" height="34" rx="5" class="f-mute"/>
+<text x="660" y="83" class="t-ink" font-size="14">140 GB</text>
+<text x="20" y="136" class="t-mute" font-size="14">INT8</text>
+<rect x="120" y="112" width="266" height="34" rx="5" class="f-acc2"/>
+<text x="394" y="135" class="t-ink" font-size="14">70 GB</text>
+<text x="20" y="188" class="t-mute" font-size="14">INT4 g128</text>
+<rect x="120" y="164" width="141" height="34" rx="5" class="f-acc"/>
+<text x="269" y="187" class="t-ink" font-size="14">37.2 GB</text>
+<text x="20" y="240" class="t-mute" font-size="14">3-bit</text>
+<rect x="120" y="216" width="100" height="34" rx="5" class="f-ok"/>
+<text x="228" y="239" class="t-ink" font-size="14">26.3 GB</text>
+<text x="20" y="284" class="t-mute" font-size="13">At ~2 TB/s of HBM, that is the floor on per-token latency at batch 1: ~70 ms FP16 vs ~19 ms INT4.</text></svg>

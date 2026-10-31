@@ -1,0 +1,10 @@
+<h3>The picture: error diffusion for weights</h3>
+<p>If you have seen Floyd–Steinberg dithering, you already know GPTQ. To print a grey photo with only black and white dots, you threshold one pixel, then spread its leftover error to the neighbours that haven't been processed yet. The image as a whole keeps its tone even though every dot is wrong.</p>
+<p>GPTQ is the same: process weight columns left to right, round, push the error into the columns to the right. The difference is <i>which</i> neighbours get the error and how much. Dithering uses fixed weights (7/16, 3/16, 5/16, 1/16). GPTQ computes them from the data: a column gets error in proportion to how correlated its input feature is with the one just rounded, read off a row of the inverse Hessian.</p>
+<h3>Where the analogy breaks</h3>
+<ul>
+<li><b>The neighbourhood is global.</b> Dithering spreads to 4 pixels. GPTQ spreads to every remaining column, because any two input features can be correlated.</li>
+<li><b>It's optimal for a known objective.</b> Each step is the exact least-squares fix (an OBS update) for the layer's output error, not a heuristic.</li>
+<li><b>Order matters, but less than you'd think.</b> In dithering, scan order is cosmetic. In GPTQ, late columns have few neighbours left to absorb their error. That's why act-order (quantize high-activation columns first) helps on outlier-heavy models.</li>
+<li><b>"Perceived tone" is only a proxy.</b> Dithering is judged by eye. GPTQ is judged by layer output error on 128 calibration sequences, which is not the same as the model behaving the same (§9).</li>
+</ul>

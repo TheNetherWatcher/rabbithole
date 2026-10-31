@@ -1,0 +1,5 @@
+<ol>
+<li><b>SparseGPT</b>: the same OBS + Cholesky + lazy-batch machinery used to prune 50–60% of weights in one shot, and why unstructured sparsity rarely speeds up GPUs while 2:4 sparsity does.</li>
+<li><b>Incoherence processing and Hadamard rotations</b> (QuIP#, QuaRot, SpinQuant): why multiplying by a random orthogonal matrix makes weights and activations easy to quantize, and how the inverse transforms get fused into neighbouring layers.</li>
+<li><b>Microscaling formats (MXFP4 / NVFP4)</b>: shared block exponents in tensor-core hardware, and what changes for GPTQ-style methods when the grid is non-uniform.</li>
+</ol>

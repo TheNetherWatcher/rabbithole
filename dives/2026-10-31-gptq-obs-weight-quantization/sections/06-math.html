@@ -1,0 +1,32 @@
+<h3>1 · The layer objective and its Hessian</h3>
+<p>Symbols: W ∈ ℝ<sup>d<sub>row</sub>×d<sub>col</sub></sup> weights, X ∈ ℝ<sup>d<sub>col</sub>×N</sup> calibration inputs (N tokens), Ŵ the quantized weights. GPTQ solves</p>
+<div class="eq">argmin<sub>Ŵ</sub> ‖WX − ŴX‖²<sub>F</sub> = Σ<sub>rows r</sub> (w<sub>r</sub> − ŵ<sub>r</sub>) XXᵀ (w<sub>r</sub> − ŵ<sub>r</sub>)ᵀ<small>→ in plain terms: the loss splits into one independent quadratic per output row, and every row uses the same matrix XXᵀ.</small></div>
+<p>Write δ = ŵ − w for one row. Its loss is δ XXᵀ δᵀ = ½ δ H δᵀ with</p>
+<div class="eq">H = 2 X Xᵀ<small>→ in plain terms: the Hessian is just (twice) the covariance of the layer's inputs. It never involves the weights, so it is computed once per layer.</small></div>
+<p>Why quadratic and not something fancier: the layer is linear, so the error is exactly quadratic in δ. There's no Taylor approximation at the layer level. The approximation lives one level up: assuming layer-wise output error is a good proxy for model loss.</p>
+
+<h3>2 · The OBS step: quantize one weight, fix the others</h3>
+<p>Force weight q onto its grid point quant(w<sub>q</sub>), i.e. δ<sub>q</sub> = quant(w<sub>q</sub>) − w<sub>q</sub>, and let all other weights move freely. Minimize ½ δHδᵀ subject to e<sub>q</sub>ᵀδ = quant(w<sub>q</sub>) − w<sub>q</sub>. Lagrangian: ½ δHδᵀ + λ(e<sub>q</sub>ᵀδ − (quant(w<sub>q</sub>) − w<sub>q</sub>)). Setting the gradient to zero gives Hδ = −λe<sub>q</sub>, so δ = −λH⁻¹e<sub>q</sub>. The constraint fixes λ:</p>
+<div class="eq">δ = − (w<sub>q</sub> − quant(w<sub>q</sub>)) / [H⁻¹]<sub>qq</sub> · H⁻¹<sub>:,q</sub><small>→ in plain terms: move every other weight along column q of the inverse Hessian, scaled by the rounding error. Weights whose inputs correlate with input q move the most.</small></div>
+<div class="eq">ΔL = (w<sub>q</sub> − quant(w<sub>q</sub>))² / (2 [H⁻¹]<sub>qq</sub>)<small>→ in plain terms: the loss you can't avoid after rounding weight q. A large [H⁻¹]<sub>qq</sub> means the other weights can easily stand in for q, so its error is cheap.</small></div>
+<p>This is Hassibi & Stork's Optimal Brain Surgeon (1992) with "set to 0" replaced by "set to grid point". OBQ (Frantar, Singh, Alistarh 2022) applies it greedily: always quantize the weight with the smallest ΔL next.</p>
+
+<h3>3 · Removing a weight from H⁻¹ without re-inverting</h3>
+<p>After weight q is fixed, the remaining problem needs the inverse Hessian of the other weights. One Gaussian-elimination step gets it in Θ(d<sub>col</sub>²):</p>
+<div class="eq">H⁻¹<sub>−q</sub> = ( H⁻¹ − H⁻¹<sub>:,q</sub> H⁻¹<sub>q,:</sub> / [H⁻¹]<sub>qq</sub> )<sub>−q</sub><small>→ in plain terms: a rank-1 correction (a Schur complement). It's exact, not an approximation.</small></div>
+<p>OBQ does d<sub>col</sub> of these per row, each Θ(d<sub>col</sub>²), for d<sub>row</sub> rows: <b>O(d<sub>row</sub>·d<sub>col</sub>³)</b>. Rows choose different greedy orders, so each row needs its own copy of H⁻¹.</p>
+
+<h3>4 · GPTQ's three changes</h3>
+<p><b>(a) One fixed order.</b> Quantize columns 1, 2, …, d<sub>col</sub> in every row. Now the set of unquantized weights is the same for every row at every step, so there is <i>one</i> sequence of inverses H⁻¹<sub>F</sub> shared by all rows. Cost: d<sub>col</sub> updates × Θ(d<sub>col</sub>²) once, plus applying each column's update to all rows:</p>
+<div class="eq">O(d<sub>row</sub>·d<sub>col</sub>³) → O(max{d<sub>row</sub>·d<sub>col</sub>², d<sub>col</sub>³})<small>→ in plain terms: for a 4096 × 4096 layer that is ~4096× less work. The paper argues the greedy order bought little on large layers, because greedy just postpones the high-error weights until few weights remain to absorb them.</small></div>
+<div data-guess="math"></div>
+
+<p><b>(b) Cholesky instead of repeated updates.</b> Applying formula 3 thousands of times in FP32 accumulates error, and H⁻¹<sub>F</sub> can become indefinite (negative diagonal → wrong-sign updates). The paper says this "almost certainly occurs for at least a few layers" in models above a few billion parameters. The fix uses one observation: when quantizing column j, the algorithm only reads <i>row j</i> of H⁻¹<sub>F</sub>, from the diagonal rightwards. Write H⁻¹ = UᵀU (Cholesky, U upper-triangular). Then</p>
+<div class="eq">[H⁻¹<sub>F<sub>j</sub></sub>]<sub>j, j:</sub> = U<sub>jj</sub> · U<sub>j, j:</sub><small>→ in plain terms: row j of U, scaled by its diagonal, is exactly what all those sequential eliminations would have produced. Compute U once with a stable routine and read it off.</small></div>
+<p>Substituting into step 2's update gives the loop's two lines: e = (w<sub>j</sub> − q<sub>j</sub>) / U<sub>jj</sub>, then w<sub>&gt;j</sub> −= e · U<sub>j,&gt;j</sub>. Damping λ = 1% of mean diag(H) added before inverting keeps the factorization well-defined when some inputs are (near) constant or perfectly correlated.</p>
+
+<p><b>(c) Lazy batch updates.</b> Each column's update touches the whole remaining matrix but does very few FLOPs per byte, so it is memory-bound. GPTQ applies updates eagerly only inside a block of B = 128 columns, collects the block's errors E (d<sub>row</sub> × 128), and then does one matrix multiply for everything to the right:</p>
+<div class="eq">W<sub>:, &gt;block</sub> −= E · U<sub>block, &gt;block</sub><small>→ in plain terms: same arithmetic, but as one GEMM instead of 128 rank-1 updates. The paper reports about an order of magnitude speed-up on very large models.</small></div>
+
+<h3>5 · The quantizer and group overhead</h3>
+<div class="eq">quant(x) = s · (clamp(⌊x/s⌉ + z, 0, 2<sup>b</sup> − 1) − z), &nbsp; s = (max − min)/(2<sup>b</sup> − 1), &nbsp; z = ⌊−min/s⌉<small>→ in plain terms: an asymmetric min-max grid per row (or per group). Groups of g weights each store an FP16 scale and a b-bit zero, about (16 + b)/g extra bits per weight: (16 + 4)/128 ≈ 0.16 at g128, matching the paper's ~0.15. Storing the zero in FP16 too, as some formats do, makes it 0.25.</small></div>

@@ -1,0 +1,32 @@
+<h3>Storage format (AutoGPTQ / GPT-QModel convention)</h3>
+<p>The paper doesn't specify a file format. The de facto one comes from AutoGPTQ's CUDA layer, now carried by GPT-QModel and read by vLLM and Transformers:</p>
+<table>
+<thead><tr><th>Tensor</th><th>dtype</th><th>Shape</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>qweight</code></td><td>int32</td><td>(in/32·bits, out)</td><td>8 × 4-bit values per int32, packed along the input dim, first value in the low bits</td></tr>
+<tr><td><code>scales</code></td><td>fp16</td><td>(⌈in/g⌉, out)</td><td>one scale per group per output</td></tr>
+<tr><td><code>qzeros</code></td><td>int32</td><td>(⌈in/g⌉, out/32·bits)</td><td>packed zero points, stored minus 1 (a long-standing quirk; unpacker adds 1 back)</td></tr>
+<tr><td><code>g_idx</code></td><td>int32</td><td>(in,)</td><td>input column → group; non-trivial when act-order permuted the columns</td></tr>
+</tbody></table>
+<p>Dequantize: <code>w = scales[g] · (q − zeros[g])</code>. 3-bit values straddle int32 boundaries, one reason 3-bit kernels are rare.</p>
+
+<h3>Kernels: where the speed actually comes from</h3>
+<p>A W4A16 kernel loads packed int4 weights from HBM, expands them to FP16 in registers, and feeds tensor cores. At batch 1 the time is set by bytes read:</p>
+<figure data-fig="own-bytes"></figure>
+<ul>
+<li><b>Marlin</b> (IST-DASLab, Apache-2.0): FP16×INT4, near-ideal ~4× up to batch 16–32; best case 3.87× on A10 at g128. Needs compute capability ≥ 8.0; not tuned for Hopper. Transformers selects it with <code>backend="marlin"</code>; vLLM uses Marlin variants for GPTQ, AWQ, FP8 and FP4.</li>
+<li><b>ExLlamaV2</b> (MIT, archived; successor ExLlamaV3): runs GPTQ checkpoints and its own EXL2, which uses the GPTQ procedure but picks 2–8 bits per layer to hit an average bit budget.</li>
+<li><b>Paper's own kernel</b>: 3-bit OPT-175B at batch 1: A100 230 → 71 ms/token, A6000 589 → 130 ms/token.</li>
+</ul>
+
+<h3>How implementations deviate from the paper</h3>
+<ul>
+<li><b>Act-order</b> is in every implementation but not in the paper.</li>
+<li><b>True-sequential</b> (<code>--true-sequential</code>): quantize Q/K/V, then feed their quantized outputs to compute inputs for O, then MLP, rather than all layers of a block from the same unquantized inputs.</li>
+<li><b>Static groups</b>: compute group scales up front (before the permutation) so act-order checkpoints keep a trivial <code>g_idx</code> and fast kernels.</li>
+<li><b>Asymmetric by default</b> in GPT-QModel; many early Hub checkpoints are symmetric.</li>
+<li><b>Calibration data</b>: libraries let you pass your own strings; many users still default to C4 or WikiText2.</li>
+</ul>
+
+<h3>Ecosystem position</h3>
+<p>vLLM's support matrix: GPTQ runs Volta → Hopper plus Intel GPU and x86 CPU; AWQ Turing → Hopper; GGUF Volta → Hopper and AMD; FP8 W8A8 Ada, Hopper and AMD only. Local inference on CPUs and Macs is dominated by GGUF; GPU serving at 4 bits splits between GPTQ and AWQ checkpoints, both usually executed by Marlin-family kernels.</p>

@@ -1,0 +1,24 @@
+<h3>The knobs</h3>
+<table>
+<thead><tr><th>Knob</th><th>Typical</th><th>Tradeoff</th></tr></thead>
+<tbody>
+<tr><td>Bits</td><td>4 (3 for big models)</td><td>4-bit is near-lossless on large models; 3-bit costs 0.3–6 perplexity depending on size; 2-bit needs groups and still loses a lot.</td></tr>
+<tr><td>Group size g</td><td>128</td><td>Smaller groups adapt the grid locally. OPT-175B 3-bit WikiText2: 8.68 (per-row) → 8.45 (g128); g1024 already gets most of it. Costs ~0.15 bits/weight at g128.</td></tr>
+<tr><td>Act-order</td><td>on for outlier-heavy models</td><td>Big accuracy gains on some models (OPT-66B per the repo); with groups it needs a <code>g_idx</code> table, which some kernels read slower.</td></tr>
+<tr><td>Damping</td><td>1% of mean diag(H)</td><td>Too low: numerical failure. Too high: H looks diagonal and GPTQ degrades toward RTN. No published sensitivity study found.</td></tr>
+<tr><td>Calibration set</td><td>128 × 2048 tokens of C4</td><td>Domain matters for GPTQ more than for AWQ or SmoothQuant (§9).</td></tr>
+<tr><td>Symmetric vs asymmetric</td><td>asymmetric</td><td>Asymmetric fits skewed rows better; symmetric is cheaper to dequantize.</td></tr>
+<tr><td>Block size B</td><td>128</td><td>Pure performance knob: same result, bigger B = fewer memory passes until GPU caches overflow.</td></tr>
+</tbody></table>
+<p>The paper's group-size ablation, on medium OPT models at 4 bits:</p>
+<figure data-fig="fig4"></figure>
+<h3>Alternatives</h3>
+<ul>
+<li><b>RTN</b>: free, calibration-free, fine at 8 bits and for very large models at 4 bits. The baseline everything is compared to.</li>
+<li><b>AWQ</b> (Lin et al., MLSys 2024 best paper): no error feedback. Find the ~1% of input channels with large activations, scale those weight columns up before rounding (and the activations down), then round to nearest. Cheaper, less sensitive to calibration domain, very fast kernels. Similar quality to GPTQ at 4 bits; QuIP# reports AWQ at 24.0 perplexity on Llama-2-7B at 3 bits, where it struggles.</li>
+<li><b>SmoothQuant</b>: migrates activation outliers into weights for W8A8 (not weight-only). OPT-175B naive W8A8 averages 32.3% vs SmoothQuant 71.1% (FP16 71.6%).</li>
+<li><b>GGUF k-quants</b> (llama.cpp): super-blocks of 256 with nested scales, optional importance matrix from calibration data; RTN-like search, no OBS feedback. ~4.9 bits/weight for Q4_K_M.</li>
+<li><b>Incoherence + vector codebooks</b> (QuIP#, QTIP): rotate weights with random Hadamard transforms, then quantize groups of 8+ weights jointly, still with GPTQ-style feedback (LDLQ). Best at 2 bits.</li>
+<li><b>FP8 / FP4 formats</b>: hardware-native on Hopper/Blackwell; FP8 W8A8 is near-lossless and helps at large batch, where weight-only INT4 doesn't.</li>
+</ul>
+<p><b>Why GPTQ won its moment</b>: it was the first method that was both accurate at 3–4 bits and fast enough to run on 175B models on one GPU, and it came with open code and kernels. Rotations and better codebooks have since beaten it at low bit widths, but most of them keep its error-feedback loop inside.</p>

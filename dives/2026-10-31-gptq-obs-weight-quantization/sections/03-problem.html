@@ -1,0 +1,22 @@
+<div class="pull"><b>9.34 → 110</b><span>OPT-66B WikiText2 perplexity after plain 4-bit rounding</span></div>
+<p>By 2022, open models had reached 175B parameters (OPT-175B, BLOOM-176B). In FP16 that is ~350 GB. Inference needed 5 × A100-80GB or 8 × A6000 just to hold the weights, and every generated token streamed all 350 GB through memory.</p>
+<h3>What existed</h3>
+<ul>
+<li><b>Round-to-nearest (RTN)</b>: snap each weight to its row's min-max grid. Cost: zero. At 8 bits fine (LLM.int8, ZeroQuant). At 4 bits it is erratic and at 3 bits it collapses (table below).</li>
+<li><b>Accurate layer-wise PTQ</b> (AdaRound, BRECQ, OBQ): solve for the rounding that minimizes layer output error. Excellent on ResNets and BERT, but OBQ costs O(d<sub>row</sub>·d<sub>col</sub>³) per layer: about 1 hour for a ResNet-scale model (GPTQ does it in under a minute), and the cubic term makes billion-parameter layers impractical.</li>
+<li><b>Quantization-aware training</b>: retrain with fake-quant ops. Out of reach at 175B for almost everyone.</li>
+</ul>
+<h3>How bad rounding gets (WikiText2 perplexity, lower is better)</h3>
+<table>
+<thead><tr><th>Model</th><th>FP16</th><th>RTN 4-bit</th><th>GPTQ 4-bit</th><th>RTN 3-bit</th><th>GPTQ 3-bit</th></tr></thead>
+<tbody>
+<tr><td>OPT-1.3B</td><td>14.63</td><td>48.17</td><td>15.47</td><td>1.3e4</td><td>20.97</td></tr>
+<tr><td>OPT-66B</td><td>9.34</td><td>110</td><td>9.55</td><td>6.1e3</td><td>14.16</td></tr>
+<tr><td>OPT-175B</td><td>8.34</td><td>10.54</td><td>8.37</td><td>7.3e3</td><td>8.68</td></tr>
+<tr><td>BLOOM-176B</td><td>8.11</td><td>8.37</td><td>8.21</td><td>571</td><td>8.64</td></tr>
+</tbody></table>
+<p class="mini">Source: GPTQ Tables 3–5. 4-bit and 3-bit here use per-row grids (no groups).</p>
+<p>The figures below plot the same thing across model sizes: RTN's dotted line spikes wherever a model has awkward weights; GPTQ hugs the FP16 line.</p>
+<div class="fig-pair"><figure data-fig="fig1a"></figure><figure data-fig="fig1b"></figure></div>
+<h3>The constraint that shaped the design</h3>
+<p>Whatever replaced RTN had to (1) need no gradients or retraining, (2) run on one GPU in hours for 10<sup>11</sup> weights, and (3) beat RTN by a wide margin at 3–4 bits. OBQ met (1) and (3) but missed (2) by about three orders of magnitude.</p>

@@ -1,0 +1,518 @@
+{
+ "meta": {
+  "title": "GPTQ: Optimal Brain Surgeon for 4-bit weights — Hessian Cholesky, error feedback, lazy batches",
+  "short": "GPTQ quantization",
+  "subject": "Computer science",
+  "domain": "ML/AI",
+  "topic": "GPTQ second-order post-training weight quantization",
+  "depth": "hard",
+  "date": "2026-10-31"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 8 scrolls",
+  "title": "How passing the leftover down the line shrank a 175B model 5× in four hours"
+ },
+ "tldr": "GPTQ stores LLM weights in 3–4 bits by rounding one column at a time and <b>pushing each rounding error onto the columns not yet rounded</b>, weighted by the inverse of the layer's input covariance. One shared column order plus a <b>Cholesky factor computed once</b> makes it fast enough to quantize <b>OPT-175B in 4.2 GPU-hours</b>.",
+ "why": "<b>Why it matters:</b> decode reads every weight per token, so 4× fewer bytes means 3–4.5× faster tokens and models that fit on one GPU; GPTQ's error-feedback loop is still inside most state-of-the-art low-bit methods.",
+ "stats": [
+  {
+   "v": "4.2 h",
+   "l": "to quantize OPT-175B on one A100"
+  },
+  {
+   "v": "+0.03",
+   "l": "perplexity at 4 bits, OPT-175B"
+  },
+  {
+   "v": "3.24×",
+   "l": "faster decode on A100, 3-bit"
+  },
+  {
+   "v": "128",
+   "l": "calibration sequences of 2048 tokens"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "group": "Plain English",
+   "tone": "plain",
+   "kicker": "In everyday words",
+   "title": "Round one, carry the leftover to the next",
+   "visual": "img/plain.svg",
+   "file": "sections/00-plain.html",
+   "brief": "<p>Storing an AI model's numbers in 4 bits means rounding billions of them. Round each alone and the errors pile up. GPTQ rounds one at a time and nudges the not-yet-rounded ones to cancel the error, like friends splitting a bill in 50-cent steps who pass the leftover down the line.</p>"
+  },
+  {
+   "id": "ctx",
+   "group": "Context",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "file": "sections/01-context.html",
+   "brief": "<ul><li><b>Linear layer</b> Y = WX, W ~4096 × 4096.</li><li><b>b-bit grid</b>: 2<sup>b</sup> levels, scale + zero per row or group.</li><li><b>Decode is memory-bound</b>: time ≈ bytes ÷ bandwidth.</li></ul>"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "Where it runs and what you actually touch",
+   "visual": "img/world.svg",
+   "file": "sections/01b-real-world.html",
+   "brief": "<p>Transformers <code>GPTQConfig(bits=4, dataset=\"c4\")</code>, vLLM, Marlin kernels, EXL2, thousands of <code>*-GPTQ</code> checkpoints. Use it for small-batch GPU serving at 3–4 bits; prefer FP8 at large batch, GGUF on CPU, QuIP#/QTIP at 2 bits.</p>"
+  },
+  {
+   "id": "onel",
+   "group": "Technical deep dive",
+   "kicker": "§2 · The one-liner",
+   "title": "\"Second-order rounding\" hides five things",
+   "visual": "img/onel.svg",
+   "file": "sections/02-one-liner.html",
+   "brief": "<p>The loss is per-layer, not the model's. The Hessian is just 2XXᵀ. Speed came from <i>dropping</i> the smart order. Numerics needed Cholesky + damping. And it doesn't make math faster, only bytes fewer.</p>"
+  },
+  {
+   "id": "problem",
+   "guess": "problem",
+   "kicker": "§3 · The problem",
+   "title": "Rounding alone collapses at 3 bits",
+   "visual": "img/problem.svg",
+   "file": "sections/03-problem.html",
+   "brief": "<p>OPT-175B in FP16 is ~350 GB. Plain rounding to 3 bits takes its perplexity from 8.34 to <b>~7,300</b>; GPTQ gets <b>8.68</b>. The accurate predecessor, OBQ, cost O(d<sub>row</sub>·d<sub>col</sub>³) per layer: hopeless at this scale.</p>"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "Floyd–Steinberg dithering, for weights",
+   "visual": "img/model.svg",
+   "file": "sections/04-mental-model.html",
+   "brief": "<p>Threshold a pixel, spread its error to unprocessed neighbours. GPTQ does that to weight columns, but the spread weights come from the inverse Hessian, reach every remaining column, and are least-squares optimal for the layer output.</p>"
+  },
+  {
+   "id": "mech",
+   "guess": "mech",
+   "kicker": "§5 · Mechanism, traced",
+   "title": "Three weights, one grid, two answers",
+   "visual": "img/mech.svg",
+   "file": "sections/05-mechanism.html",
+   "brief": "<p>w = [0.30, 0.30, −0.10], grid step 0.5, inputs 1 and 2 90% correlated. RTN: [0.5, 0.5, 0], error 0.19. GPTQ rounds w₁ up, pushes w₂ to 0.11 → [0.5, 0, 0], error <b>0.02</b>: the brute-force optimum.</p><p class=\"mini\">Step-through inside.</p>"
+  },
+  {
+   "id": "math",
+   "kicker": "§6 · The math",
+   "title": "One Lagrange multiplier, one Cholesky factor",
+   "visual": "img/math.svg",
+   "file": "sections/06-math.html",
+   "brief": "<p>Fix weight q to its grid point: the rest move by −(w<sub>q</sub>−q)/[H⁻¹]<sub>qq</sub> · H⁻¹<sub>:,q</sub>. A fixed column order makes H⁻¹ shared by all rows (≈4096× less work), and row j of chol(H⁻¹) is exactly what the update needs.</p>"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "Correlated inputs leave slack to hide errors in",
+   "visual": "img/why.svg",
+   "file": "sections/07-why-it-works.html",
+   "brief": "<p>The output only sees weights through XXᵀ, so correlated inputs make many weight vectors equivalent. GPTQ moves errors into those blind directions. No correlation, no gain: the toy goes from 5.2× better than RTN to 1.1×.</p>"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Knobs & alternatives",
+   "title": "Bits, group size, act-order, damping, calibration",
+   "visual": "img/knobs.svg",
+   "file": "sections/08-knobs.html",
+   "brief": "<p>g128 takes OPT-175B 3-bit from 8.68 to 8.45 for ~0.15 bits/weight. Act-order rescues outlier models. AWQ scales salient channels instead; QuIP#/QTIP rotate then vector-quantize; FP8 wins at large batch.</p>"
+  },
+  {
+   "id": "breaks",
+   "guess": "calib",
+   "kicker": "§9 · Where it breaks",
+   "title": "Outliers, small models, and calibration overfitting",
+   "visual": "img/breaks.svg",
+   "file": "sections/09-where-it-breaks.html",
+   "brief": "<p>Outlier channels skew the Hessian. 3-bit hurts small models. Swapping calibration text from WikiText2 to math moved a 3-bit reasoning model from <b>28.3 to 38.1</b> (BF16 48.7). Perplexity hides losses on hard tasks.</p>"
+  },
+  {
+   "id": "wild",
+   "kicker": "§10 · In the wild",
+   "title": "int32-packed nibbles, g_idx and Marlin",
+   "visual": "img/wild.svg",
+   "file": "sections/10-in-the-wild.html",
+   "brief": "<p>Eight 4-bit weights per int32, FP16 scales per group, zeros stored minus 1, a <code>g_idx</code> for act-order. Marlin dequantizes in registers for ~3.9× at batch ≤ 16–32. Act-order and true-sequential are in every implementation but not the paper.</p>"
+  },
+  {
+   "id": "frontier",
+   "group": "Research edge",
+   "kicker": "§11 · Frontier",
+   "title": "Rotate first, round jointly, keep the feedback",
+   "visual": "img/frontier.svg",
+   "file": "sections/11-frontier.html",
+   "brief": "<p>QuIP (2023) → QuIP# (ICML'24, Hadamard + E8) → QTIP (NeurIPS'24, trellis codes): Llama-2-70B at 2 bits went from 123.9 (OPTQ) to <b>3.78</b> perplexity (FP16 3.12). SpinQuant learns rotations; MR-GPTQ targets FP4 hardware.</p>"
+  },
+  {
+   "id": "open",
+   "kicker": "§11b · Open problems",
+   "title": "What nobody has settled",
+   "visual": "img/open.svg",
+   "file": "sections/11b-open-problems.html",
+   "brief": "<p>Is second-order rounding still needed after rotations? How to calibrate for unknown domains? Which proxy tracks real capability? Why outliers exist? Are newer models less compressible?</p>"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "Optimal Brain Surgeon (1992) → GPTQ → QTIP",
+   "visual": "img/lineage.svg",
+   "file": "sections/12-lineage.html",
+   "brief": "<p>OBD → OBS → AdaRound/BRECQ → OBQ → GPTQ → SparseGPT, AWQ, QuIP → QuIP#, QTIP, SpinQuant → FP4 variants.</p>"
+  },
+  {
+   "id": "hands",
+   "group": "Practice & self-test",
+   "kicker": "§13 · Hands-on",
+   "title": "GPTQ in 70 lines of numpy",
+   "visual": "img/hands.svg",
+   "file": "sections/13-hands-on.html",
+   "brief": "<p><code>python3 gptq_toy.py</code>: 4-bit output error 0.0146 (RTN) vs 0.0028 (GPTQ). Set <code>--corr 0</code> and the gap vanishes. Then try damping, act-order and calibration shift.</p>"
+  },
+  {
+   "id": "quiz",
+   "builtin": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "brief": "<p>20 questions from mechanism to open research. Reveal, then mark ✓ or ✗.</p>"
+  },
+  {
+   "id": "next",
+   "group": "Further",
+   "kicker": "§15 · Go deeper next",
+   "title": "Three dives that build on this",
+   "visual": "img/next.svg",
+   "file": "sections/15-go-deeper.html",
+   "brief": "<p>SparseGPT · Hadamard incoherence (QuIP#, QuaRot, SpinQuant) · microscaling FP4 formats.</p>"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Papers, code and docs",
+   "visual": "img/sources.svg",
+   "file": "sections/99-sources.html",
+   "credits": true,
+   "brief": "<p>20 papers, 8 code/doc references, and the list of claims I couldn't verify.</p>"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "4-bit plain rounding on OPT-66B: perplexity goes from 9.34 to…?",
+   "options": [
+    "9.6",
+    "12",
+    "35",
+    "110"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>110.</b> Rounding each weight on its own nearly destroys the model. GPTQ, using the same 4 bits, gets <b>9.55</b>. (GPTQ paper, Table 3.)</p>"
+  },
+  "problem": {
+   "q": "OPT-175B at 3 bits with plain rounding: what perplexity (FP16 is 8.34)?",
+   "options": [
+    "8.7",
+    "12",
+    "60",
+    "≈7,300"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>≈7,300</b>: total collapse. GPTQ at the same 3 bits scores <b>8.68</b>, and 8.45 with group size 128.</p>"
+  },
+  "mech": {
+   "q": "In the 3-weight example, RTN's output error is 0.19. What does GPTQ get?",
+   "options": [
+    "Same, 0.19",
+    "About 2× lower",
+    "About 9.5× lower",
+    "Worse"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>0.02, 9.5× lower</b>, and it equals the brute-force best over all 125 grid combinations. Rounding w₁ up lets w₂ round down, so their shared signal stays close to 0.6.</p>"
+  },
+  "math": {
+   "q": "On a 4096 × 4096 layer, roughly how much less work is GPTQ's shared order than OBQ's per-row greedy order?",
+   "options": [
+    "≈4×",
+    "≈64×",
+    "≈4,000×",
+    "≈16 million×"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>≈4,000×</b>: O(d<sub>row</sub>·d<sub>col</sub>³) → O(max{d<sub>row</sub>·d<sub>col</sub>², d<sub>col</sub>³}), a factor of d<sub>row</sub> = 4096 when the layer is square.</p>"
+  },
+  "why": {
+   "q": "Same toy layer, but the input features are independent (no correlation). GPTQ vs RTN?",
+   "options": [
+    "GPTQ still ~5× better",
+    "GPTQ ~2× better",
+    "About the same (~1.1×)",
+    "GPTQ worse"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>About the same.</b> With uncorrelated inputs H is (nearly) diagonal, so the update H⁻¹<sub>:,q</sub> moves no other weight. The toy goes from 5.2× better to 1.1×.</p>"
+  },
+  "calib": {
+   "q": "A 1.5B reasoning model, 3-bit GPTQ, calibrated on WikiText2, averages 28.3 (BF16: 48.7). Calibrate on math text instead:",
+   "options": [
+    "≈28 (no change)",
+    "≈31",
+    "≈38",
+    "≈48 (lossless)"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>38.1.</b> GPTQ fits its calibration data closely, so domain matters: AWQ moved only +1.8 in the same study (\"Quantization Hurts Reasoning?\", COLM 2025).</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "q": "Why is the Hessian of GPTQ's layer objective the same for every row of W?",
+   "a": "The loss is ‖WX − ŴX‖², which splits into one quadratic per row, (w−ŵ) XXᵀ (w−ŵ)ᵀ. The matrix XXᵀ depends only on the inputs, not on the row or the weights, so H = 2XXᵀ is shared.",
+   "sec": "math"
+  },
+  {
+   "type": "Mechanism",
+   "q": "In the 3-weight trace, why does w₂ move from 0.30 to 0.114 after w₁ is rounded?",
+   "a": "w₁ was rounded up by 0.2. Inputs 1 and 2 are 90% correlated, so lowering w₂ cancels most of that extra output. The amount is −e·U₁₂ = −(−0.086)(−2.155) = −0.186.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "What does the lazy batch update change: the result, the FLOPs, or the memory traffic?",
+   "a": "Only memory traffic. The arithmetic is identical, but 128 rank-1 updates of the remaining matrix become one GEMM, which reads the big matrix once instead of 128 times.",
+   "sec": "math"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How does GPTQ fit 175B into one 80 GB GPU while quantizing?",
+   "a": "It processes one transformer block at a time: run calibration data through already-quantized blocks, capture this block's layer inputs, build each layer's H, quantize, move on. Only one block and its activations are resident.",
+   "sec": "mech"
+  },
+  {
+   "type": "Why",
+   "q": "Why is a large [H⁻¹]<sub>qq</sub> good news for weight q?",
+   "a": "ΔL = (w_q − quant(w_q))² / (2[H⁻¹]_qq). Large [H⁻¹]_qq means the input to q is well explained by other inputs, so other weights can stand in for q and its rounding error is cheap.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why does GPTQ use one left-to-right order instead of OBQ's greedy order?",
+   "a": "A shared order means the unquantized set is the same for all rows at every step, so a single sequence of inverse Hessians serves the whole matrix. That cuts cost by about d_row. Accuracy loss is small because greedy postpones hard weights until few others remain to absorb them.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why does GPTQ need a Cholesky factor rather than just applying the rank-1 inverse updates?",
+   "a": "Thousands of sequential Schur updates accumulate floating-point error and can make H⁻¹ indefinite on multi-billion-parameter layers. The algorithm only ever reads row j of the current H⁻¹ from the diagonal on, which equals U_jj·U_{j,j:} for U = chol(H⁻¹)ᵀ, computed once stably.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why does GPTQ speed up decode but not large-batch prefill?",
+   "a": "At batch 1, time is set by reading weights (≈2 FLOPs per weight), so 4× fewer bytes ≈ 3–4× faster. At large batch the matmul is compute-bound, and weights are still multiplied in FP16 after dequantization, so there's no FLOP saving and dequant adds work.",
+   "sec": "wild"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What happens to GPTQ if the inputs to a layer are uncorrelated?",
+   "a": "H is diagonal, so H⁻¹_{:,q} is zero off the diagonal and the update moves no other weight: GPTQ reduces to RTN. The toy shows 1.1× instead of 5.2×.",
+   "sec": "why"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if you set damping to 100% of mean diag(H)?",
+   "a": "H becomes dominated by the identity, the off-diagonal correlations shrink relative to the diagonal, and the updates become small: GPTQ drifts toward RTN. Too little damping risks a singular or indefinite H instead.",
+   "sec": "knobs"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if you computed H from the unquantized model's activations for every layer instead of sequentially?",
+   "a": "Each layer would optimize for inputs the quantized model never produces. Upstream errors wouldn't be seen, so they'd compound across layers; sequential processing lets each layer partly compensate.",
+   "sec": "why"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "With act-order, why do the largest-activation columns go first rather than last?",
+   "a": "Error from column j can only be absorbed by columns to its right. Quantizing the high-energy (outlier) columns first leaves the most columns available to absorb their large errors.",
+   "sec": "mech"
+  },
+  {
+   "type": "Adversarial",
+   "q": "How could you make a GPTQ-quantized model look fine on perplexity but fail in deployment?",
+   "a": "Calibrate on generic web text, evaluate on WikiText2, then deploy on math or code. GPTQ fits calibration data closely; the reasoning study saw 28.3 vs 38.1 average accuracy just from the calibration domain.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "What layer property makes min-max grids waste most of their levels?",
+   "a": "Outlier columns or weights: a few huge values set the grid range, so most weights fall into a few central levels. Groups, act-order and rotations (incoherence) all attack this.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Why does a calibration set smaller than d_col tokens guarantee trouble?",
+   "a": "H = 2XXᵀ has rank ≤ N. With N < d_col it is singular, so only damping keeps the inverse defined, and the corrections in the null-space directions are arbitrary.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Connection",
+   "q": "How is GPTQ related to Floyd–Steinberg dithering?",
+   "a": "Both quantize sequentially and diffuse each error to unprocessed elements. Dithering uses fixed local weights; GPTQ uses data-derived weights from the inverse Hessian, spreading to every remaining column, optimal for the layer output error.",
+   "sec": "model"
+  },
+  {
+   "type": "Connection",
+   "q": "How does QuIP's LDLQ relate to GPTQ, and what did QuIP add?",
+   "a": "QuIP shows its LDLQ adaptive rounding is equivalent to GPTQ's loop. It adds incoherence processing: random orthogonal rotations of W and H so no weight or direction dominates, which makes 2-bit rounding work.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Connection",
+   "q": "Why does QTIP use trellis codes instead of a bigger lattice codebook?",
+   "a": "Vector-quantization quality improves with dimension, but a codebook's size grows as 2^(bits·d). A trellis represents a long sequence as a walk through a small state machine, giving effective dimension >100 at linear cost and fast decode.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "After good rotations, is GPTQ's second-order feedback still necessary?",
+   "a": "Unsettled. Rotations bring RTN much closer (QuaRot reports lossless 6–8-bit with RTN), and some work finds RTN occasionally beats GPTQ on transformed weights, but most rotation methods still use GPTQ as the final quantizer, so the contributions aren't cleanly separated.",
+   "sec": "open"
+  },
+  {
+   "type": "Open",
+   "q": "What objective should replace layer-wise MSE?",
+   "a": "Unknown. Layer MSE ignores how errors propagate through attention and nonlinearities and doesn't track hard-task capability. Block-wise reconstruction and end-to-end fine-tuning help but cost far more; no cheap proxy is known to predict downstream loss.",
+   "sec": "open"
+  }
+ ],
+ "figures": {
+  "fig1a": {
+   "file": "img/fig/gptq-fig1a-opt4.png",
+   "caption": "OPT family at 4 bits: round-to-nearest spikes on some sizes (110 at 66B), while GPTQ tracks the FP16 curve.",
+   "source": {
+    "cite": "Frantar et al., \"GPTQ\", ICLR 2023",
+    "url": "https://arxiv.org/abs/2210.17323",
+    "figure": "Fig. 1 (left)"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "fig1b": {
+   "file": "img/fig/gptq-fig1b-bloom3.png",
+   "caption": "BLOOM family at 3 bits: RTN collapses everywhere; GPTQ stays close to FP16 at large sizes.",
+   "source": {
+    "cite": "Frantar et al., \"GPTQ\", ICLR 2023",
+    "url": "https://arxiv.org/abs/2210.17323",
+    "figure": "Fig. 1 (right)"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "fig2": {
+   "file": "img/fig/gptq-fig2-procedure.png",
+   "caption": "The real-layer version of the trace: the Cholesky factor of H⁻¹ (left) supplies the update row for the column being quantized inside the current block (right).",
+   "source": {
+    "cite": "Frantar et al., \"GPTQ\", ICLR 2023",
+    "url": "https://arxiv.org/abs/2210.17323",
+    "figure": "Fig. 2"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "fig4": {
+   "file": "img/fig/gptq-fig4-groupsizes.png",
+   "caption": "Smaller groups help medium OPT models at 4 bits; most of the gain arrives by g128.",
+   "source": {
+    "cite": "Frantar et al., \"GPTQ\", ICLR 2023",
+    "url": "https://arxiv.org/abs/2210.17323",
+    "figure": "Fig. 4"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "own-loop": {
+   "original": true,
+   "file": "img/fig/own-gptq-loop.svg",
+   "caption": "The inner loop: build and factor the damped Hessian once, then quantize, scale the error, and fold it into the remaining columns.",
+   "source": {
+    "cite": "Frantar et al., \"GPTQ\", Algorithm 1",
+    "url": "https://arxiv.org/abs/2210.17323",
+    "figure": "Alg. 1"
+   }
+  },
+  "own-bytes": {
+   "original": true,
+   "file": "img/fig/own-bytes-per-token.svg",
+   "caption": "Why weight-only quantization speeds up decode: per-token latency at batch 1 is bounded by weight bytes ÷ memory bandwidth."
+  },
+  "int8-outliers": {
+   "file": "img/fig/llmint8-fig-outliers-ppl.png",
+   "caption": "Outlier features spread to all layers and most tokens as models get better (lower C4 perplexity), which is what skews the Hessian for weight quantization.",
+   "source": {
+    "cite": "Dettmers et al., \"LLM.int8()\", NeurIPS 2022",
+    "url": "https://arxiv.org/abs/2208.07339",
+    "figure": "outlier-emergence figure, panel (b)"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "quipsharp-overview": {
+   "file": "img/fig/quipsharp-fig-overview.png",
+   "caption": "QuIP#'s pipeline: randomized Hadamard incoherence, then E8-lattice rounding with GPTQ-style feedback, then fine-tuning.",
+   "source": {
+    "cite": "Tseng et al., \"QuIP#\", ICML 2024",
+    "url": "https://arxiv.org/abs/2402.04396",
+    "figure": "overview figure"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "quipsharp-lattice": {
+   "file": "img/fig/quipsharp-fig-lattice-err.png",
+   "caption": "MSE of quantizing a Gaussian at each bitrate: E8-based codebooks beat scalar and lower-dimensional codebooks.",
+   "source": {
+    "cite": "Tseng et al., \"QuIP#\", ICML 2024",
+    "url": "https://arxiv.org/abs/2402.04396",
+    "figure": "lattice error figure"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "cropped and recompressed"
+  },
+  "qtip-trellis": {
+   "file": "img/fig/qtip-fig-bitshift-trellis.png",
+   "caption": "A tiny bitshift trellis: each state can step only to states that share its low bits, so a walk encodes a long weight sequence with a few bits per step.",
+   "source": {
+    "cite": "Tseng et al., \"QTIP\", NeurIPS 2024",
+    "url": "https://arxiv.org/abs/2406.11235",
+    "figure": "bitshift trellis figure"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  },
+  "qtip-plot": {
+   "file": "img/fig/qtip-fig-plot.png",
+   "caption": "Llama-2 perplexity vs total model size: QTIP 2-bit nearly lands on the FP16-at-equal-size line, ahead of QuIP# and AQLM.",
+   "source": {
+    "cite": "Tseng et al., \"QTIP\", NeurIPS 2024",
+    "url": "https://arxiv.org/abs/2406.11235",
+    "figure": "intro figure (right panel)"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from vector, cropped"
+  }
+ }
+}

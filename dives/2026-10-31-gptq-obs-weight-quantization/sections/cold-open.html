@@ -1,0 +1,19 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{display:grid;grid-template-columns:92px 1fr 64px;gap:8px;align-items:center;margin:0 0 8px}
+.cv-row b{color:var(--ink);font-weight:600}
+.cv-bar{height:16px;border-radius:4px;background:var(--c);width:0}
+.js .guess.done ~ .cold-viz .cv-bar{animation:cv-grow .9s var(--ease) forwards;animation-delay:var(--o,0s)}
+@keyframes cv-grow{to{width:var(--w)}}
+</style>
+<p class="cold-line">A 66-billion-parameter model scores a perplexity of 9.3 on Wikipedia text.</p>
+<p class="cold-line sm">Store each weight in 4 bits instead of 16 by simply rounding it to the nearest allowed value. Every weight moves by less than half a step. <em>What happens to the score?</em> (Lower is better; 9.3 is the original.)</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>16-bit</b><div class="cv-bar" style="--c:var(--mute);--w:8.5%"></div><span>9.34</span></div>
+  <div class="cv-row"><b>4-bit, rounded</b><div class="cv-bar" style="--c:var(--bad);--w:100%;--o:.3s"></div><span>110</span></div>
+  <div class="cv-row"><b>4-bit, GPTQ</b><div class="cv-bar" style="--c:var(--accent);--w:8.7%;--o:.6s"></div><span>9.55</span></div>
+  <p>Same model, same 4 bits per weight. Rounding each weight on its own breaks it; choosing the roundings together keeps it within 0.2. (OPT-66B, WikiText2, Frantar et al. 2022.)</p>
+</div>

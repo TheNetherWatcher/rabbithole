@@ -1,0 +1,40 @@
+<style>/* template grid lets wide <pre> stretch the card on phones; keep it scrollable instead */.deep-inner{min-width:0}</style>
+<h3>What it is, in one paragraph</h3>
+<p>GPTQ (Frantar, Ashkboos, Hoefler, Alistarh; ICLR 2023) is a post-training method that turns a trained LLM's 16-bit weights into 3- or 4-bit integers, one linear layer at a time. For each layer it feeds ~128 sample sequences through the model, builds the layer's input covariance (its Hessian), and then rounds the weight matrix column by column. After each column it updates the not-yet-rounded columns to cancel the error just introduced. It needs no gradients and no retraining, and it quantized OPT-175B in 4.2 hours on one A100.</p>
+
+<h3>Why it exists</h3>
+<ul>
+<li><b>Memory</b>: OPT-175B in FP16 is ~350 GB, five 80 GB A100s just to hold it. At 3 bits it fits on one. (<a href="https://arxiv.org/abs/2210.17323" target="_blank" rel="noopener">GPTQ</a>)</li>
+<li><b>Speed</b>: decode reads every weight per token, so fewer bytes means faster tokens: 230 → 71 ms per token on A100 (3.24×), 589 → 130 ms on A6000 (4.53×), batch 1, OPT-175B at 3 bits.</li>
+<li><b>Before</b>: round-to-nearest (RTN, as in ZeroQuant / LLM.int8's weight path) was fine at 8 bits and mostly fine at 4 bits for big models, but broke at 4 bits on some models (OPT-66B: 9.34 → 110 perplexity) and collapsed at 3 bits everywhere. Accurate methods like OBQ or AdaRound needed ~1 hour for a ResNet-50 and did not scale to billions of weights.</li>
+</ul>
+
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Hugging Face Transformers</b><span><code>GPTQConfig</code> quantizes on load; backend is GPT-QModel (AutoGPTQ is archived as of Apr 2025).</span></div>
+<div class="gc"><b>vLLM</b><span>Serves GPTQ checkpoints Volta → Hopper, plus Intel GPU and x86 CPU; Marlin kernels for INT4 on Ampere+.</span></div>
+<div class="gc"><b>Marlin kernel</b><span>FP16×INT4 matmul from IST-DASLab, near-ideal ~3.9× speedup up to batch 16–32 at group 128.</span></div>
+<div class="gc"><b>ExLlamaV2 / EXL2</b><span>Mixed 2–8-bit format "based on the same optimization method as GPTQ", bit width chosen per layer.</span></div>
+<div class="gc"><b>Hub checkpoints</b><span>Thousands of <code>*-GPTQ</code> repos (4-bit, g128) ship pre-quantized models for consumer GPUs.</span></div>
+<div class="gc"><b>Descendants</b><span>QuIP, QuIP#, QTIP and MR-GPTQ for FP4 all keep GPTQ's error-feedback rounding as the inner step.</span></div>
+</div>
+
+<h3>How it's used</h3>
+<p>From the Transformers docs: quantize on load with a calibration dataset, then save or push the result.</p>
+<pre><code class="language-python">from transformers import AutoModelForCausalLM, AutoTokenizer, GPTQConfig
+
+tokenizer = AutoTokenizer.from_pretrained("facebook/opt-125m")
+gptq_config = GPTQConfig(bits=4, dataset="c4", tokenizer=tokenizer)
+quantized_model = AutoModelForCausalLM.from_pretrained(
+    "facebook/opt-125m", device_map="auto", quantization_config=gptq_config)</code></pre>
+<p>Typical knobs: <code>bits=4</code>, group size 128, 128 calibration samples of 2048 tokens, damping 1% of the mean Hessian diagonal, and act-order (quantize columns by decreasing activation magnitude). The reference repo's CLI is <code>python llama.py MODEL c4 --wbits 4 --true-sequential --act-order</code>. Quantization takes ~5 minutes for opt-350m on a free Colab GPU and ~4 hours for 175B on an A100.</p>
+<div class="callout flag">I verified <code>bits</code>, <code>dataset</code>, <code>tokenizer</code> and <code>backend="marlin"</code> in the docs. Other parameter names (<code>group_size</code>, <code>desc_act</code>, <code>damp_percent</code>) are widely used but I didn't confirm them against the API reference.</div>
+
+<h3>When to use it, and when not</h3>
+<div class="two">
+<div class="use"><b>Use GPTQ when</b><ul><li>you serve on NVIDIA GPUs at small batch, where decode is memory-bound</li><li>you need 3–4 bits and RTN loses too much</li><li>you can afford minutes to hours of one-time calibration</li></ul></div>
+<div class="skip"><b>Pick something else when</b><ul><li>you serve big batches (compute-bound): FP8 W8A8 on Hopper/Ada is near-lossless and uses tensor cores</li><li>you run on CPU or Apple silicon: GGUF k-quants (Q4_K_M ≈ 4.9 bits/weight)</li><li>you need 2 bits: QuIP# or QTIP</li><li>your target domain differs a lot from the calibration text (math, code): AWQ is less sensitive to calibration data</li></ul></div>
+</div>
+
+<h3>Who should care</h3>
+<p>ML infra and serving engineers choosing a checkpoint format; people running local models on 24 GB cards; researchers building on second-order compression (pruning with SparseGPT uses the same machinery).</p>
