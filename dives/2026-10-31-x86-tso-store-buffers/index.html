@@ -1,0 +1,1567 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Every x86 core parks finished writes in a private FIFO store buffer and keeps going. Its own reads see them (forwarding); other cores don&#x27;t until they drain. So a later load can pass an earlier store to a different address: the only reordering x86-TSO allows, and the reason Dekker-style locks need M">
+<title>x86-TSO store buffers · Rabbithole</title>
+<style>
+/* rabbithole dive template — shared by every dive page and the hub. Edit here, rebuild dives. */
+:root{
+  --bg:#fbfaf7;--bg2:#f4f1ea;--panel:#fff;--ink:#1c1b19;--mute:#6a665e;--line:#e4e0d6;
+  --accent:#b4411f;--accent2:#1f6f8b;--ok:#2f7d4f;--warn:#a96a00;--bad:#b3261e;
+  --code:#f3f0e8;--hl:#fff1c7;--plain:#eef6ee;--plainline:#bcd9bf;
+  --shadow:0 1px 2px rgba(40,30,10,.06),0 4px 14px rgba(40,30,10,.06);
+  --shadow-lift:0 2px 4px rgba(40,30,10,.08),0 12px 32px rgba(40,30,10,.12);
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,"Bitstream Charter","Source Serif Pro","Book Antiqua",Georgia,serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#14130f;--bg2:#1a1914;--panel:#1e1d18;--ink:#ece8dd;--mute:#a09a8b;--line:#34312a;
+  --accent:#ff8a5c;--accent2:#6cc4e0;--ok:#6fd08f;--warn:#e6b04d;--bad:#ff8077;
+  --code:#25231d;--hl:#4a3d12;--plain:#1b2a1d;--plainline:#35553a;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+  --shadow-lift:0 2px 4px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.4);
+  color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#14130f;--bg2:#1a1914;--panel:#1e1d18;--ink:#ece8dd;--mute:#a09a8b;--line:#34312a;
+  --accent:#ff8a5c;--accent2:#6cc4e0;--ok:#6fd08f;--warn:#e6b04d;--bad:#ff8077;
+  --code:#25231d;--hl:#4a3d12;--plain:#1b2a1d;--plainline:#35553a;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 14px rgba(0,0,0,.25);
+  --shadow-lift:0 2px 4px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.4);
+  color-scheme:dark;}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+a{color:var(--accent2)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:880px;margin:0 auto;padding:0 16px}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:8px 16px;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:1px solid transparent;transition:border-color .3s}
+.topbar.scrolled{border-bottom-color:var(--line)}
+.tb-home{font-size:14px;color:var(--mute);text-decoration:none;white-space:nowrap}
+.tb-home:hover{color:var(--ink)}
+.tb-title{flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s var(--ease)}
+.topbar.scrolled .tb-title{opacity:1;transform:none}
+.tb-actions{display:flex;align-items:center;gap:8px}
+.tb-btn{font:inherit;font-size:13px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.tb-btn:hover{border-color:var(--accent)}
+.tb-btn[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ring{position:relative;width:34px;height:34px;flex:none}
+.ring svg{width:34px;height:34px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:3}
+.ring .r-bg{stroke:var(--line)}
+.ring .r-fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .5s var(--ease)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:9px;font-weight:700}
+@media(max-width:560px){.tb-home span{display:none}.tb-btn .lbl{display:none}}
+
+/* ---------- hero ---------- */
+.hero{position:relative;overflow:hidden;padding:0 0 8px}
+.hero-art{position:relative;height:clamp(180px,30vw,320px);overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 0%,var(--bg2),var(--bg));border-bottom:1px solid var(--line)}
+.hero-art>svg{position:absolute;inset:0;width:100%;height:100%}
+.hero-art::after{content:"";position:absolute;inset:auto 0 0 0;height:40%;background:linear-gradient(transparent,var(--bg))}
+.hero-art .layer{will-change:transform}
+.ascii-hero{position:absolute;inset:0;margin:0;display:grid;place-items:center;font:clamp(9px,1.4vw,14px)/1.15 var(--mono);color:var(--accent);white-space:pre;opacity:.9}
+.hero-text{position:relative;margin-top:-48px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--mute);background:var(--panel)}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(30px,5.6vw,50px);line-height:1.08;letter-spacing:-.01em;margin:.1em 0 .4em;text-wrap:balance}
+.tldr{font-family:var(--serif);font-size:20px;line-height:1.55;margin:0 0 10px}
+.why{color:var(--mute);margin:0 0 16px}
+.tldr b,.why b{color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:16px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow)}
+.stat .v{font-size:24px;font-weight:750;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.stat .l{font-size:12px;color:var(--mute);line-height:1.35}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute);margin:8px 0 0}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel)}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mute)}
+.badge[data-s="started"]::before{background:var(--accent2)}
+.badge[data-s="skimmed"]::before{background:var(--warn)}
+.badge[data-s="understood"]::before{background:var(--ok)}
+
+/* ---------- groups + cards ---------- */
+main.wrap{padding-bottom:96px}
+.group{margin:40px 0 12px;display:flex;align-items:center;gap:12px;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.group::after{content:"";flex:1;height:1px;background:var(--line)}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;margin:14px 0;box-shadow:var(--shadow);
+  transition:box-shadow .3s var(--ease),transform .3s var(--ease),border-color .3s;scroll-margin-top:64px}
+@media(hover:hover){.card:not(.open):hover{box-shadow:var(--shadow-lift);transform:translateY(-2px)}}
+.card.open{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.card.plain{background:var(--plain);border-color:var(--plainline)}
+.card-head{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding:16px 18px}
+@media(max-width:620px){.card-head{grid-template-columns:minmax(0,1fr);gap:8px}.card-vis{max-width:200px}}
+.card-vis{align-self:start;aspect-ratio:16/10;border-radius:10px;background:var(--bg2);border:1px solid var(--line);overflow:hidden;
+  transition:transform .4s var(--ease),opacity .4s}
+.card.plain .card-vis{background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.card-vis svg{width:100%;height:100%;display:block}
+.card.open .card-vis{transform:scale(.92);opacity:.75}
+.kicker{font-size:11.5px;color:var(--accent);font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.card h2{font-family:var(--serif);font-size:23px;font-weight:700;line-height:1.22;margin:2px 0 6px;text-wrap:balance}
+.brief{font-family:var(--serif);font-size:17px;line-height:1.6}
+.brief p{margin:0 0 6px}
+.brief ul{margin:4px 0 6px;padding-left:18px}
+.brief li{margin:2px 0}
+.card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:10px}
+.deeper{font:inherit;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:99px;
+  border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer;transition:background .2s,color .2s}
+.deeper:hover{background:var(--accent);color:var(--bg)}
+.deeper .chev{display:inline-block;transition:transform .35s var(--ease)}
+.card.open .deeper .chev{transform:rotate(90deg)}
+.deeper small{font-weight:500;opacity:.75}
+.got{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);cursor:pointer;user-select:none}
+.got input{position:absolute;opacity:0;width:1px;height:1px}
+.got .box{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--line);background:var(--panel);display:grid;place-items:center;transition:background .2s,border-color .2s}
+.got .box svg{width:14px;height:14px}
+.got .box path{fill:none;stroke:var(--bg);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:20;stroke-dashoffset:20;transition:stroke-dashoffset .3s var(--ease) .05s}
+.got input:checked+.box{background:var(--ok);border-color:var(--ok)}
+.got input:checked+.box path{stroke-dashoffset:0}
+.got input:checked~span{color:var(--ok);font-weight:600}
+.got input:focus-visible+.box{outline:2px solid var(--accent);outline-offset:2px}
+
+.deep{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s var(--ease)}
+.card.open .deep{grid-template-rows:1fr}
+.deep-inner{overflow:hidden;min-height:0}
+.deep-content{padding:4px 22px 8px;border-top:1px dashed var(--line);margin:0 18px;opacity:0;transform:translateY(-6px);transition:opacity .35s .1s,transform .45s var(--ease) .05s}
+.card.open .deep-content{opacity:1;transform:none}
+.deep-foot{display:flex;justify-content:flex-end;padding:0 18px 14px}
+.collapse{font:inherit;font-size:13px;color:var(--mute);background:none;border:0;cursor:pointer;padding:4px 6px}
+.collapse:hover{color:var(--ink)}
+
+/* side dot nav */
+.dots{position:fixed;right:18px;top:50%;transform:translateY(-50%);display:none;flex-direction:column;gap:9px;z-index:15}
+@media(min-width:1120px){.dots{display:flex}}
+.dots a{position:relative;display:block;width:10px;height:10px;border-radius:50%;border:1.5px solid var(--mute);opacity:.55;transition:transform .2s,opacity .2s,background .2s}
+.dots a.got{background:var(--ok);border-color:var(--ok)}
+.dots a.on{opacity:1;transform:scale(1.35);border-color:var(--accent)}
+.dots a span{position:absolute;right:18px;top:50%;transform:translateY(-50%);white-space:nowrap;font-size:12px;background:var(--ink);color:var(--bg);padding:2px 8px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .15s}
+.dots a:hover span,.dots a:focus-visible span{opacity:1}
+
+/* scroll reveal (only when JS runs) */
+.js .rv{opacity:0;transform:translateY(10px);transition:opacity .5s var(--ease),transform .6s var(--ease);transition-delay:calc(var(--i,0)*40ms)}
+.js .rv.in{opacity:1;transform:none}
+
+/* hero intro */
+.js .hero-art .layer{animation:rh-in 1s var(--ease) both;animation-delay:calc(var(--i,0)*140ms)}
+@keyframes rh-in{from{opacity:0;transform:translateY(14px)}}
+
+/* ---------- quiz ---------- */
+.qgroup{margin:18px 0 6px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.q{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:8px 0;background:var(--bg)}
+.q .qq{font-weight:600}
+.q .qa{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s var(--ease)}
+.q.show .qa{grid-template-rows:1fr}
+.q .qa>div{overflow:hidden}
+.q .qa p{margin:8px 0 4px}
+.q .qrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.q .qrow .sec{margin-left:auto;font-size:12px}
+.q[data-r="y"]{border-left:4px solid var(--ok)}
+.q[data-r="n"]{border-left:4px solid var(--bad)}
+.qbtn{font:inherit;font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.qbtn:hover{border-color:var(--accent)}
+.qbtn[aria-pressed="true"].y{background:var(--ok);border-color:var(--ok);color:var(--bg)}
+.qbtn[aria-pressed="true"].n{background:var(--bad);border-color:var(--bad);color:var(--bg)}
+.score{font-weight:700;color:var(--accent)}
+
+/* ---------- content kit (use inside sections/*.html) ---------- */
+.deep-content{font-family:var(--serif);font-size:17.5px;line-height:1.7}
+.deep-content h3{font-family:var(--serif);font-size:21px;margin:1.5em 0 .3em}
+.deep-content h4{font-size:15px;margin:1.2em 0 .2em}
+.deep-content p,.deep-content li{max-width:66ch}
+.deep-content .widget,.deep-content .callout,.deep-content table,.deep-content .gc,.deep-content .two>div,.deep-content figcaption,.deep-content details,.deep-content .q,.stepbar,.ctl{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.6}
+.dropcap::first-letter{float:left;font-family:var(--serif);font-weight:700;font-size:3.3em;line-height:.85;margin:.06em .1em 0 0;color:var(--accent)}
+.pull{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:22px 0;padding:14px 0;border-top:2px solid var(--ink);border-bottom:1px solid var(--line)}
+.pull b{font-family:var(--serif);font-size:clamp(44px,8vw,68px);line-height:1;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.pull span{flex:1 1 220px;font-family:var(--serif);font-size:19px;line-height:1.4}
+code,pre{font-family:var(--mono);font-size:13.5px}
+code{background:var(--code);padding:1px 5px;border-radius:5px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;position:relative;line-height:1.5}
+pre code{background:none;padding:0}
+.copy{position:absolute;top:6px;right:6px;font-size:12px;padding:2px 8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;cursor:pointer;opacity:0;transition:opacity .2s}
+pre:hover .copy,.copy:focus-visible{opacity:1}
+@media(hover:none){.copy{opacity:1}}
+blockquote{margin:12px 0;padding:8px 16px;border-left:4px solid var(--accent);background:var(--bg2);border-radius:0 10px 10px 0;font-style:italic}
+.eq{background:var(--bg);border:1px solid var(--line);border-left:4px solid var(--accent2);border-radius:8px;padding:10px 14px;margin:10px 0;font-family:"Cambria Math","STIX Two Math",Georgia,serif;font-size:17px;overflow-x:auto}
+.eq small{display:block;font-family:system-ui,sans-serif;font-size:14px;color:var(--mute);margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin:12px 0}
+.gc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px}
+.gc b{display:block;color:var(--accent2)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+@media(max-width:680px){.two{grid-template-columns:1fr}}
+.two>div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:15px}
+.two .use{border-top:4px solid var(--ok)}.two .skip{border-top:4px solid var(--bad)}
+.callout{border-radius:10px;padding:10px 14px;margin:12px 0;border:1px solid var(--line);background:var(--bg);font-size:15px}
+.callout.mis{border-left:5px solid var(--warn)}.callout.gotcha{border-left:5px solid var(--bad)}.callout.flag{border-left:5px solid var(--mute)}.callout.tip{border-left:5px solid var(--ok)}
+table{border-collapse:collapse;width:100%;font-size:14px;display:block;overflow-x:auto;margin:10px 0}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:var(--code)}
+details{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+button.btn{font:inherit;font-size:14px;padding:5px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.btn:hover{border-color:var(--accent)}
+button.btn:disabled{opacity:.4;cursor:default}
+button.btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.widget{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+.widget svg{width:100%;height:auto;display:block}
+.stepbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.stepbar .info{flex:1 1 220px;font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:14px}
+.ctl input[type=range]{flex:1 1 200px;accent-color:var(--accent)}
+.bar{height:16px;border-radius:8px;background:var(--code);overflow:hidden;border:1px solid var(--line)}
+.bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s var(--ease)}
+.mini{font-size:13px;color:var(--mute)}
+.deep-content,.brief{overflow-wrap:anywhere}
+
+/* ---------- reference figures (from papers/docs, cited) ---------- */
+.fig{margin:18px 0}
+.fig-zoom{display:block;width:100%;padding:10px;margin:0;border:1px solid var(--line);border-radius:12px;background:#fff;cursor:zoom-in;
+  transition:box-shadow .25s var(--ease),transform .25s var(--ease)}
+.fig-zoom:hover{box-shadow:var(--shadow-lift);transform:translateY(-1px)}
+.fig-zoom img{display:block;width:100%;height:auto;max-height:520px;object-fit:contain}
+:root[data-theme="dark"] .fig-zoom img{filter:brightness(.93)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .fig-zoom img{filter:brightness(.93)}}
+.fig-svg{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.fig-svg svg{display:block;width:100%;min-width:560px;height:auto}
+.fig figcaption{font-size:13.5px;color:var(--mute);margin-top:8px;line-height:1.5}
+.fig figcaption b{color:var(--ink)}
+.fig-cite{display:block;font-size:12px;margin-top:2px}
+.fig-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:620px){.fig-pair{grid-template-columns:1fr}}
+.credits{font-size:13.5px}
+.lightbox{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;
+  background:rgba(10,9,7,.86);opacity:0;pointer-events:none;transition:opacity .25s}
+.lightbox.on{opacity:1;pointer-events:auto}
+.lightbox img{max-width:min(1400px,100%);max-height:80vh;background:#fff;border-radius:10px;padding:12px;transform:scale(.96);transition:transform .3s var(--ease)}
+.lightbox.on img{transform:none}
+.lightbox p{max-width:900px;color:#ddd;font-size:14px;margin:0;text-align:center}
+.lightbox p a{color:#9fd3e6}
+.lightbox button{position:absolute;top:14px;right:16px;font:inherit;font-size:14px;padding:4px 12px;border-radius:99px;border:1px solid #666;background:#222;color:#eee;cursor:pointer}
+
+/* ---------- SVG palette helpers (hero, card visuals, diagrams) ---------- */
+.f-bg{fill:var(--bg)}.f-bg2{fill:var(--bg2)}.f-panel{fill:var(--panel)}.f-code{fill:var(--code)}.f-line{fill:var(--line)}
+.f-ink{fill:var(--ink)}.f-mute{fill:var(--mute)}.f-acc{fill:var(--accent)}.f-acc2{fill:var(--accent2)}
+.f-ok{fill:var(--ok)}.f-warn{fill:var(--warn)}.f-bad{fill:var(--bad)}.f-hl{fill:var(--hl)}.f-none{fill:none}
+.s-ink{stroke:var(--ink)}.s-mute{stroke:var(--mute)}.s-line{stroke:var(--line)}.s-acc{stroke:var(--accent)}.s-acc2{stroke:var(--accent2)}
+.s-ok{stroke:var(--ok)}.s-warn{stroke:var(--warn)}.s-bad{stroke:var(--bad)}
+.t-ink{fill:var(--ink);font:600 11px var(--mono)}.t-mute{fill:var(--mute);font:10px system-ui,sans-serif}
+/* motion helpers: .draw (stroke draws in when visible), .flow (dashes travel), .pulse, .float, .blink */
+.js .draw{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset 1.1s var(--ease);transition-delay:calc(var(--d,0)*120ms)}
+.js .in-view .draw{stroke-dashoffset:0}
+.flow{stroke-dasharray:4 6;animation:rh-flow 1.6s linear infinite}
+@keyframes rh-flow{to{stroke-dashoffset:-20}}
+.pulse{transform-box:fill-box;transform-origin:center;animation:rh-pulse 2.6s var(--ease) infinite}
+@keyframes rh-pulse{50%{transform:scale(1.08);opacity:.75}}
+.float{transform-box:fill-box;animation:rh-float 6s ease-in-out infinite}
+@keyframes rh-float{50%{transform:translateY(-4px)}}
+.blink{animation:rh-blink 1.4s steps(1) infinite}
+@keyframes rh-blink{50%{opacity:0}}
+.card:not(.in-view) .flow,.card:not(.in-view) .pulse{animation-play-state:paused}
+
+/* ---------- cold open: the first screen is a hook, not a title ---------- */
+.cold{position:relative;min-height:calc(100vh - 50px);min-height:calc(100svh - 50px);display:flex;align-items:center;padding:40px 0 72px;overflow:hidden;
+  background:radial-gradient(90% 70% at 50% 35%,var(--bg2),var(--bg))}
+.cold::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--line) 1px,transparent 1.2px);background-size:22px 22px;opacity:.6;
+  -webkit-mask-image:radial-gradient(70% 60% at 50% 40%,#000,transparent);mask-image:radial-gradient(70% 60% at 50% 40%,#000,transparent)}
+.cold-inner{position:relative;width:100%;max-width:820px;margin:0 auto;padding:0 16px}
+.cold-line{font-family:var(--serif);font-size:clamp(26px,5vw,46px);line-height:1.18;letter-spacing:-.01em;margin:0 0 .45em;text-wrap:balance}
+.cold-line.sm{font-size:clamp(19px,2.8vw,25px);line-height:1.45;color:var(--mute)}
+.cold-line em{font-style:normal;color:var(--accent)}
+.js .cold-line{opacity:0;transform:translateY(12px);animation:rh-up .9s var(--ease) forwards;animation-delay:calc(.2s + var(--i,0)*.75s)}
+@keyframes rh-up{to{opacity:1;transform:none}}
+.js .cold .guess{opacity:0;animation:rh-fade .8s var(--ease) forwards;animation-delay:calc(.3s + var(--i,0)*.75s)}
+@keyframes rh-fade{to{opacity:1}}
+.cold .guess{background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-size:16px}
+.cold-cue{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);font-size:13px;color:var(--mute);text-decoration:none;white-space:nowrap;letter-spacing:.04em}
+.cold-cue span{display:inline-block;animation:rh-float 2s ease-in-out infinite}
+.cold-cue:hover{color:var(--ink)}
+
+/* ---------- guess-first: commit to a prediction, then see the truth ---------- */
+.guess{margin:12px 0 14px;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--accent2);border-radius:12px;background:var(--bg);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.55}
+.g-q{margin:0 0 10px;font-weight:600}
+.g-tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent2);margin-right:6px}
+.g-opts{display:flex;flex-wrap:wrap;gap:8px}
+.g-opt{font:inherit;font-size:14px;padding:6px 14px;border-radius:99px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;transition:border-color .2s,background .2s,transform .15s}
+.g-opt:hover:not(:disabled){border-color:var(--accent2);transform:translateY(-1px)}
+.g-opt:disabled{cursor:default}
+.g-opt.pick{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--panel))}
+.g-opt.right{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 18%,var(--panel));font-weight:700}
+.guess.done .g-opt:not(.pick):not(.right){opacity:.45}
+.g-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.g-ctl input{flex:1 1 200px;accent-color:var(--accent2);min-width:0}
+.g-ctl output{min-width:4.5ch;font:700 20px var(--serif);font-variant-numeric:tabular-nums;color:var(--accent2)}
+.g-lock{font:inherit;font-size:14px;font-weight:600;padding:6px 16px;border-radius:99px;border:0;background:var(--accent2);color:var(--bg);cursor:pointer}
+.g-lock:hover{filter:brightness(1.08)}
+.guess.done .g-ctl input,.guess.done .g-lock{display:none}
+.g-scale{position:relative;height:0;margin:0;opacity:0;transition:height .4s var(--ease),opacity .4s,margin .4s}
+.guess.done .g-scale{height:34px;margin:10px 0 2px;opacity:1}
+.g-scale::before{content:"";position:absolute;left:0;right:0;top:6px;height:8px;border-radius:4px;background:var(--code);border:1px solid var(--line)}
+.g-band{position:absolute;top:4px;height:12px;border-radius:6px;background:var(--ok);min-width:6px;transform-origin:left;transform:scaleX(0);transition:transform .7s var(--ease) .15s}
+.guess.done .g-band{transform:none}
+.g-you{position:absolute;top:0;width:4px;height:20px;margin-left:-2px;border-radius:2px;background:var(--accent2)}
+.g-you::after{content:"you";position:absolute;top:19px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--accent2);font-weight:700}
+.g-scale span{position:absolute;top:19px;font-size:11px;color:var(--mute)}
+.g-scale span:last-of-type{right:0}
+.g-reveal{display:grid;grid-template-rows:1fr;transition:grid-template-rows .5s var(--ease)}
+.js .guess:not(.done) .g-reveal{grid-template-rows:0fr}
+.g-reveal>div{overflow:hidden;min-height:0}
+.g-reveal p{margin:8px 0 2px}
+.g-verdict{font-weight:700}
+.g-verdict.ok{color:var(--ok)}.g-verdict.no{color:var(--bad)}
+.js .card.gated .brief{filter:blur(6px);opacity:.55;user-select:none;pointer-events:none;transition:filter .5s,opacity .5s}
+.card .brief{transition:filter .5s,opacity .5s}
+.g-skip{display:none}
+.js .card.gated .g-skip{display:block;margin:-6px 0 6px}
+.g-skip{font:inherit;font-size:13px;color:var(--mute);background:none;border:0;padding:2px 0;cursor:pointer;text-decoration:underline}
+
+/* ---------- story: sticky diagram that changes as you scroll ---------- */
+.story{padding:28px 0 8px;border-top:1px solid var(--line);margin-top:20px}
+.story-head h2{font-family:var(--serif);font-size:clamp(26px,4.4vw,38px);line-height:1.15;margin:4px 0 0;text-wrap:balance}
+.scrolly{position:relative;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;max-width:1120px;margin:0 auto;padding:0 16px}
+.scrolly-fig{grid-column:2;grid-row:1;position:sticky;top:64px;height:calc(100vh - 80px);display:flex;align-items:center;justify-content:center}
+.scrolly-fig svg{width:100%;height:auto;max-height:100%;display:block}
+.scrolly-steps{grid-column:1;grid-row:1;padding:28vh 0 46vh;position:relative;z-index:3}
+.step{margin:0 0 62vh;padding:16px 18px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);
+  font-family:var(--serif);font-size:18px;line-height:1.6;opacity:.38;transition:opacity .45s var(--ease),transform .45s var(--ease);transform:scale(.98)}
+.step:last-child{margin-bottom:0}
+.step.on{opacity:1;transform:none;border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+.step p{margin:0 0 .5em}.step p:last-child{margin:0}
+.step b{color:var(--accent)}
+.step .n{display:block;font:700 11px system-ui,sans-serif;letter-spacing:.12em;color:var(--mute);margin-bottom:4px}
+.js .scrolly-fig [data-in],.js .scrolly-fig [data-out]{transition:opacity .5s var(--ease),transform .5s var(--ease)}
+.js .scrolly-fig .sv-off{opacity:0!important;pointer-events:none}
+.js .scrolly-fig text.sv-off,.js .scrolly-fig g.sv-off text{transition-duration:.12s}
+.js .scrolly-fig .sv-hl{stroke:var(--accent);stroke-width:3}
+@media(max-width:760px){
+  .scrolly{display:block}
+  .scrolly-fig{top:50px;height:auto;max-height:50vh;z-index:2;background:var(--bg);padding:6px 0 8px;margin:0 -16px;padding-left:12px;padding-right:12px;border-bottom:1px solid var(--line)}
+  .scrolly-fig svg{max-height:calc(50vh - 14px)}
+  .scrolly-steps{padding:12vh 0 22vh;z-index:1}
+  .step{margin-bottom:58vh;font-size:16.5px}
+}
+.card.open.settled .deep-inner{overflow:visible}
+
+/* ---------- hub ---------- */
+.hub-head{padding:40px 0 8px}
+.hub-head p{color:var(--mute);margin:0}
+.hub-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+.hub-tools input{font:inherit;font-size:14px;padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--ink);flex:1 1 200px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin:8px 0 80px}
+.tile{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;text-decoration:none;color:inherit;box-shadow:var(--shadow);transition:box-shadow .3s var(--ease),transform .3s var(--ease)}
+@media(hover:hover){.tile:hover{box-shadow:var(--shadow-lift);transform:translateY(-3px)}}
+.tile-art{position:relative;aspect-ratio:3/1;background:var(--bg2);border-bottom:1px solid var(--line);overflow:hidden}
+.tile-art>svg{position:absolute;inset:0;width:100%;height:100%}
+.tile-art .ascii-hero{font-size:6px}
+.tile-body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.tile-body h3{font-size:15px;line-height:1.3;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tile-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mute);margin-top:auto}
+.tile .bar{height:5px;border:0;border-radius:3px}
+.tile[hidden]{display:none}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .js .rv{opacity:1;transform:none}
+  .js .draw{stroke-dashoffset:0}
+  .js .cold-line,.js .cold .guess{opacity:1;transform:none}
+}
+
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="tb-home" href="../index.html">← <span>All dives</span></a>
+  <span class="tb-title">x86-TSO store buffers</span>
+  <div class="tb-actions">
+    <button class="tb-btn" id="expand-all" type="button" aria-pressed="false" title="Open every card (deep mode)">⇕ <span class="lbl">Expand all</span></button>
+    <button class="tb-btn" id="theme" type="button" aria-label="Toggle light/dark theme">◐</button>
+    <span class="ring" title="Progress: cards marked 'Got it' + questions you knew">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="r-bg" cx="18" cy="18" r="15"/><circle class="r-fg" cx="18" cy="18" r="15" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/></svg>
+      <b id="ring-pct">0%</b>
+    </span>
+  </div>
+</header>
+
+<section class="cold" id="cold"><div class="cold-inner"><style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{margin:0 0 12px}
+.cv-row b{color:var(--ink)}
+.cv-bar{height:16px;border-radius:4px;background:var(--code);border:1px solid var(--line);margin:6px 0 2px;overflow:hidden}
+.cv-bar i{display:block;height:100%;width:0;background:var(--c);transition:width 1.2s var(--ease)}
+.js .guess.done ~ .cold-viz .cv-bar i{width:var(--w)}
+</style>
+<p class="cold-line">Two threads. Each sets its own flag to 1, then reads the other's.</p>
+<p class="cold-line sm">Whatever order those four steps run in, at least one thread must read a 1. That rule is how the oldest software locks work. We ran this <em>two million times</em> as x86 code. How often did <em>both</em> threads read 0?</p>
+<div class="guess" data-g="cold" data-kind="range" data-min="0" data-max="100" data-lo="90" data-hi="100" data-tol="8.0" data-unit="%"><p class="g-q"><span class="g-tag">Guess first</span> Out of two million runs of this x86 code, what share ended with both threads reading 0?</p><div class="g-ctl"><input type="range" min="0" max="100" step="1" value="5" aria-label="Your guess"><output>5%</output><button class="g-lock" type="button">Lock it in</button></div><div class="g-scale" aria-hidden="true"><i class="g-band"></i><i class="g-you"></i><span>0%</span><span>100%</span></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>99.5%</b>. The "impossible" outcome was the normal one: both writes were still in store buffers when both reads ran. (Measured on an Apple M4 Pro running x86 code under Rosetta's hardware TSO mode; native ARM gave 50.8%.)</p></div></div></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>x86 code (Apple M4, hardware TSO mode): 99.5% of runs.</b>
+    <div class="cv-bar"><i style="--w:99.5%;--c:var(--accent)"></i></div></div>
+  <div class="cv-row"><b>Same code with one fence per thread: 0 runs.</b>
+    <div class="cv-bar"><i style="--w:0%;--c:var(--ok)"></i></div></div>
+  <div class="cv-row">The cause: each write waits in a private <b>store buffer</b> while the read runs ahead.</div>
+</div>
+</div><a class="cold-cue" href="#top">x86-TSO store buffers <span>↓</span></a></section>
+<section class="hero" id="top">
+  <div class="hero-art" aria-hidden="true"><svg viewBox="0 0 1200 320" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g class="layer" data-depth="0.05"><defs><pattern id="hdots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" class="f-line"/></pattern></defs><rect width="1200" height="320" fill="url(#hdots)"/></g><g class="layer" data-depth="0.12"><rect x="120" y="236" width="960" height="34" rx="10" class="f-plain s-ok" stroke-width="2"/><rect x="140" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="198" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="256" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="314" y="244" width="46" height="18" rx="4" class="f-ok s-line" stroke-width="1"/><rect x="372" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="430" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="488" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="546" y="244" width="46" height="18" rx="4" class="f-ok s-line" stroke-width="1"/><rect x="604" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="662" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="720" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="778" y="244" width="46" height="18" rx="4" class="f-ok s-line" stroke-width="1"/><rect x="836" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="894" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="952" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/><rect x="1010" y="244" width="46" height="18" rx="4" class="f-panel s-line" stroke-width="1"/></g><g class="layer" data-depth="0.2"><rect x="166" y="90" width="244" height="64" rx="10" class="f-code s-line" stroke-width="1.5"/><rect x="180" y="102" width="36" height="40" rx="5" class="f-acc2 s-acc2" stroke-width="1.5"/><rect x="224" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="268" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="312" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="356" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><path d="M198 154 L198 230" class="s-mute flow" stroke-width="2" stroke-dasharray="4 6" fill="none"/><rect x="506" y="90" width="156" height="64" rx="10" class="f-code s-line" stroke-width="1.5"/><rect x="520" y="102" width="36" height="40" rx="5" class="f-acc2 s-acc2" stroke-width="1.5"/><rect x="564" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="608" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><path d="M538 154 L538 230" class="s-mute flow" stroke-width="2" stroke-dasharray="4 6" fill="none"/><rect x="826" y="90" width="200" height="64" rx="10" class="f-code s-line" stroke-width="1.5"/><rect x="840" y="102" width="36" height="40" rx="5" class="f-acc2 s-acc2" stroke-width="1.5"/><rect x="884" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="928" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><rect x="972" y="102" width="36" height="40" rx="5" class="f-hl s-warn" stroke-width="1.5"/><path d="M858 154 L858 230" class="s-mute flow" stroke-width="2" stroke-dasharray="4 6" fill="none"/></g><g class="layer" data-depth="0.32"><path d="M640 232 C 600 150, 560 40, 470 60" class="s-acc draw" stroke-width="3" fill="none"/><circle cx="470" cy="60" r="7" class="f-acc pulse"/><rect x="532" y="102" width="36" height="40" rx="5" class="f-none s-acc blink" stroke-width="3"/></g></svg></div>
+  <div class="hero-text wrap">
+    <div class="chips rv"><span class="chip">Computer science</span><span class="chip">Hardware/architecture</span><span class="chip">Depth: hard</span><span class="chip">2026-10-31</span></div>
+    <h1 class="rv" style="--i:1">x86-TSO store buffers: store→load reordering, Dekker breakage, fence cost</h1>
+    <p class="tldr rv" style="--i:2">Every x86 core parks finished writes in a private FIFO <b>store buffer</b> and keeps going. Its own reads see them (forwarding); other cores don't until they drain. So a later load can pass an earlier store to a different address: the <b>only</b> reordering x86-TSO allows, and the reason Dekker-style locks need <b>MFENCE or a LOCK'd instruction</b>.</p>
+    <p class="why rv" style="--i:3"><b>Why it matters:</b> it decides which atomics cost an instruction on x86 (only <code>seq_cst</code> stores and fences), and which lock-free code silently breaks.</p>
+    <div class="stats"><div class="stat rv" style="--i:0"><div class="v">1 of 4</div><div class="l">access-pair orders x86 may break (W→R)</div></div><div class="stat rv" style="--i:1"><div class="v">114</div><div class="l">store-buffer entries, Golden Cove</div></div><div class="stat rv" style="--i:2"><div class="v">33</div><div class="l">cycles per MFENCE, Skylake (uops.info)</div></div><div class="stat rv" style="--i:3"><div class="v">99.5%</div><div class="l">SB runs ending 0/0 in our x86 test</div></div></div>
+    <div class="meta-row rv"><span class="badge" data-status data-s="started">Started</span>
+      <span>19 cards</span><span>· ~7 min skim</span><span>· ~37 min deep</span>
+      <span class="g-score" hidden></span>
+      <span>· Read the briefs, open "Go deeper" where you want more.</span></div>
+  </div>
+</section>
+
+<section class="story" id="story"><div class="story-head wrap"><div class="kicker">The whole idea in 9 scrolls</div><h2>Why x86 lets a later read pass an earlier write</h2></div><style>
+#story-fig .sf-cap{fill:var(--ink);font:700 17px var(--serif)}
+#story-fig .sf-id{fill:var(--mute);font:600 12px var(--mono)}
+#story-fig .sf-lab{fill:var(--ink);font:15px system-ui,sans-serif}
+#story-fig .sf-small{fill:var(--ink);font:14px system-ui,sans-serif}
+#story-fig .sf-stat{fill:var(--mute);font:italic 14px system-ui,sans-serif}
+#story-fig .sf-code{fill:var(--ink);font:14px var(--mono)}
+#story-fig .sf-cell{fill:var(--ink);font:700 15px var(--mono)}
+#story-fig .sf-big{fill:var(--ink);font:700 18px system-ui,sans-serif}
+#story-fig .sf-inv{fill:var(--bg);font:700 14px system-ui,sans-serif}
+#story-fig .sf-num{fill:var(--ink);font:700 28px var(--serif)}
+</style>
+<div class="scrolly">
+<div class="scrolly-fig"><svg id="story-fig" viewBox="0 0 480 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two cores with store buffers above shared memory, showing the store-buffering litmus test"><defs><marker id="st-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="f-mute"/></marker></defs><text x="20" y="28" class="sf-cap" text-anchor="start" data-in="1" data-out="2">Two cores, one shared memory</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="2" data-out="3">Writing straight to memory = waiting</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="3" data-out="4">Park the write in a buffer, keep going</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="4" data-out="5">A core reads its own parked writes</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="5" data-out="6">Both cores read before either write lands</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="6" data-out="7">0 and 0: impossible in program order</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="7" data-out="8">A fence: empty the buffer before reading</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="8" data-out="9">What a fence costs</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="9" data-out="10">x86-TSO in four numbers</text>
+<rect x="20" y="48" width="200" height="58" rx="8" class="f-panel s-line" stroke-width="1.5" data-hl="4 5 6"/>
+<text x="34" y="70" class="sf-lab" text-anchor="start">Core 0</text>
+<text x="34" y="94" class="sf-code" text-anchor="start">x = 1 ; r0 = y</text>
+<rect x="260" y="48" width="200" height="58" rx="8" class="f-panel s-line" stroke-width="1.5" data-hl="5 6"/>
+<text x="274" y="70" class="sf-lab" text-anchor="start">Core 1</text>
+<text x="274" y="94" class="sf-code" text-anchor="start">y = 1 ; r1 = x</text>
+<rect x="20" y="120" width="200" height="90" rx="8" class="f-hl s-warn" stroke-width="1.5" data-in="2" data-out="3"/>
+<text x="120" y="152" class="sf-big" text-anchor="middle" data-in="2" data-out="3">stalled</text>
+<text x="120" y="178" class="sf-lab" text-anchor="middle" data-in="2" data-out="3">~40–80 cycles for</text>
+<text x="120" y="198" class="sf-lab" text-anchor="middle" data-in="2" data-out="3">an L3 ownership miss</text>
+<text x="20" y="134" class="sf-id" text-anchor="start" data-in="3">store buffer 0</text>
+<rect x="20" y="140" width="200" height="48" rx="8" class="f-code s-line" stroke-width="1.5" data-in="3" data-hl="7"/>
+<text x="260" y="134" class="sf-id" text-anchor="start" data-in="5">store buffer 1</text>
+<rect x="260" y="140" width="200" height="48" rx="8" class="f-code s-line" stroke-width="1.5" data-in="5"/>
+<rect x="30" y="148" width="70" height="32" rx="5" class="f-hl s-warn" stroke-width="1.5" data-in="3" data-out="7"/>
+<text x="65" y="170" class="sf-cell" text-anchor="middle" data-in="3" data-out="7">x=1</text>
+<rect x="270" y="148" width="70" height="32" rx="5" class="f-hl s-warn" stroke-width="1.5" data-in="5" data-out="8"/>
+<text x="305" y="170" class="sf-cell" text-anchor="middle" data-in="5" data-out="8">y=1</text>
+<rect x="20" y="290" width="440" height="84" rx="8" class="f-plain s-ok" stroke-width="1.5"/>
+<text x="34" y="312" class="sf-lab" text-anchor="start">shared memory</text>
+<rect x="70" y="324" width="140" height="38" rx="6" class="f-panel s-line" stroke-width="1.5" data-hl="7"/>
+<text x="140" y="350" class="sf-cell" text-anchor="middle" data-out="7">x = 0</text>
+<text x="140" y="350" class="sf-cell" text-anchor="middle" data-in="7">x = 1</text>
+<rect x="270" y="324" width="140" height="38" rx="6" class="f-panel s-line" stroke-width="1.5"/>
+<text x="340" y="350" class="sf-cell" text-anchor="middle">y = 0</text>
+<path d="M100 164 C 160 150, 170 120, 160 108" class="s-acc2" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="4" data-out="5"/>
+<text x="170" y="136" class="sf-small" text-anchor="start" data-in="4" data-out="5">reads x → 1</text>
+<path d="M330 322 C 300 260, 200 220, 160 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="5" data-out="7"/>
+<path d="M150 322 C 180 260, 300 220, 360 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="5" data-out="7"/>
+<text x="120" y="250" class="sf-small" text-anchor="start" data-in="5" data-out="7">r0 = y = 0</text>
+<text x="300" y="250" class="sf-small" text-anchor="start" data-in="5" data-out="7">r1 = x = 0</text>
+<rect x="110" y="214" width="260" height="40" rx="8" class="f-bad s-bad" stroke-width="1.5" data-in="6" data-out="7"/>
+<text x="240" y="240" class="sf-inv" text-anchor="middle" data-in="6" data-out="7">both 0: both take the lock</text>
+<path d="M65 190 C 65 240, 120 280, 130 322" class="s-ok" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="7" data-out="8"/>
+<text x="80" y="230" class="sf-small" text-anchor="start" data-in="7" data-out="8">MFENCE: drain first</text>
+<path d="M140 322 C 200 260, 300 200, 360 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="7" data-out="8"/>
+<text x="270" y="250" class="sf-small" text-anchor="start" data-in="7" data-out="8">r1 = x = 1</text>
+<rect x="20" y="210" width="440" height="70" rx="8" class="f-bg s-line" stroke-width="1.5" data-in="8" data-out="9"/>
+<text x="34" y="234" class="sf-small" text-anchor="start" data-in="8" data-out="9">MFENCE  33 cycles (Skylake)</text>
+<rect x="250" y="224" width="199" height="12" rx="3" class="f-acc2" stroke-width="1.5" data-in="8" data-out="9"/>
+<text x="34" y="262" class="sf-small" text-anchor="start" data-in="8" data-out="9">XCHG     18 cycles</text>
+<rect x="250" y="252" width="108" height="12" rx="3" class="f-acc" stroke-width="1.5" data-in="8" data-out="9"/>
+<rect x="0" y="40" width="480" height="390" rx="0" class="f-bg" stroke-width="1.5" data-in="9" opacity=".97"/>
+<text x="30" y="100" class="sf-num" text-anchor="start" data-in="9">1 of 4</text>
+<text x="30" y="126" class="sf-lab" text-anchor="start" data-in="9">access pairs x86 may reorder: store→load</text>
+<text x="30" y="184" class="sf-num" text-anchor="start" data-in="9">56 → 114</text>
+<text x="30" y="210" class="sf-lab" text-anchor="start" data-in="9">store-buffer entries, Skylake → Golden Cove</text>
+<text x="30" y="268" class="sf-num" text-anchor="start" data-in="9">33 cyc</text>
+<text x="30" y="294" class="sf-lab" text-anchor="start" data-in="9">one MFENCE, isolated (uops.info)</text>
+<text x="30" y="352" class="sf-num" text-anchor="start" data-in="9">99.5%</text>
+<text x="30" y="378" class="sf-lab" text-anchor="start" data-in="9">SB runs ending 0/0, x86 code in our test</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="1" data-out="2">x = y = 0 to start</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="2" data-out="3">every store miss stalls the core</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="3" data-out="4">the store retired; memory still says x = 0</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="4" data-out="5">store-to-load forwarding: own writes are never missed</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="5" data-out="6">other cores can't see into a buffer</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="6" data-out="7">Dekker, Peterson: mutual exclusion broken</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="7" data-out="8">at least one core now sees a 1</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="8" data-out="9">compilers use XCHG / lock or, not MFENCE</text></svg></div>
+<div class="scrolly-steps">
+<div class="step"><p class="dropcap">Two processor cores share one memory. Core 0 will set <b>x = 1</b> and then read <b>y</b>; Core 1 will set <b>y = 1</b> and then read <b>x</b>. Run those four steps in any order you like and at least one core reads a 1.</p></div>
+<div class="step"><p><b>The slow way.</b> Before a core may write a cache line it must own it. If another core has it, getting it takes tens of cycles from L3 and hundreds from DRAM. A core that waited for every write would spend much of its time stalled.</p></div>
+<div class="step"><p><b>The key idea.</b> Every x86 core puts finished writes in a private first-in, first-out <b>store buffer</b> and moves on. The buffer drains to memory in order, whenever the cache line arrives.</p></div>
+<div class="step"><p>The core itself is never fooled: a read checks its own buffer first and takes the newest matching write. That is <b>store-to-load forwarding</b>, and it keeps single-threaded code exactly correct.</p></div>
+<div class="step"><p><b>The catch.</b> Other cores can't see into the buffer. Core 1 parks y = 1 too. Each core then reads the other's variable from memory, where both are still 0.</p></div>
+<div class="step"><p>Both read <b>0</b>. No ordering of the program text produces that, which is why it's "forbidden" under sequential consistency. A Dekker or Peterson lock built from exactly these steps lets both threads in.</p></div>
+<div class="step"><p><b>The fix.</b> <code>MFENCE</code>, or any <code>LOCK</code>-prefixed instruction, makes a core wait until its buffer is empty before it reads. Whichever core fences second is now guaranteed to see the other's write.</p></div>
+<div class="step"><p><b>The price.</b> A fence waits for every pending write, so it costs more when stores are missing in cache. Isolated, uops.info measures <code>MFENCE</code> at 33 cycles on Skylake and <code>XCHG</code> at 18, so compilers emit <code>XCHG</code> for <code>seq_cst</code> stores and a locked <code>OR</code> for fences.</p></div>
+<div class="step"><p>That one rule (a later read may pass an earlier write to a different address) is the whole difference between x86-TSO and sequential consistency. Everything else stays ordered.</p></div>
+</div>
+</div>
+</section>
+
+<nav class="dots" aria-label="Cards"><a href="#c-plain" data-id="plain" aria-label="Writes wait in an outbox; reads don&#x27;t"><span>Writes wait in an outbox; reads don&#x27;t</span></a><a href="#c-ctx" data-id="ctx" aria-label="Six ideas you need first"><span>Six ideas you need first</span></a><a href="#c-world" data-id="world" aria-label="Every x86 chip, and every compiler targeting one, lives by this rule"><span>Every x86 chip, and every compiler targeting one, lives by this rule</span></a><a href="#c-onel" data-id="onel" aria-label="&quot;x86 is strongly ordered&quot; hides one big exception"><span>&quot;x86 is strongly ordered&quot; hides one big exception</span></a><a href="#c-problem" data-id="problem" aria-label="Dekker&#x27;s lock lets both threads in on x86"><span>Dekker&#x27;s lock lets both threads in on x86</span></a><a href="#c-model" data-id="model" aria-label="A FIFO conveyor belt per core, one shared memory"><span>A FIFO conveyor belt per core, one shared memory</span></a><a href="#c-mech" data-id="mech" aria-label="Both loads finish before either store drains"><span>Both loads finish before either store drains</span></a><a href="#c-math" data-id="math" aria-label="TSO = SC minus one program-order edge"><span>TSO = SC minus one program-order edge</span></a><a href="#c-why" data-id="why" aria-label="It drops the one ordering that costs the most and breaks the least"><span>It drops the one ordering that costs the most and breaks the least</span></a><a href="#c-knobs" data-id="knobs" aria-label="Compilers fence with XCHG, not MFENCE"><span>Compilers fence with XCHG, not MFENCE</span></a><a href="#c-breaks" data-id="breaks" aria-label="Acquire/release, volatile and SFENCE all fail to fix it"><span>Acquire/release, volatile and SFENCE all fail to fix it</span></a><a href="#c-wild" data-id="wild" aria-label="XCHG in GCC/Clang, locked adds in HotSpot, smp_mb() in Linux"><span>XCHG in GCC/Clang, locked adds in HotSpot, smp_mb() in Linux</span></a><a href="#c-frontier" data-id="frontier" aria-label="x86-TSO is settled; the action moved to speculation and testing"><span>x86-TSO is settled; the action moved to speculation and testing</span></a><a href="#c-open" data-id="open" aria-label="Out-of-thin-air and the meaning of &#x27;fence cost&#x27;"><span>Out-of-thin-air and the meaning of &#x27;fence cost&#x27;</span></a><a href="#c-lineage" data-id="lineage" aria-label="Lamport 1979 → SPARC TSO → x86-TSO 2009 → Apple TSO mode"><span>Lamport 1979 → SPARC TSO → x86-TSO 2009 → Apple TSO mode</span></a><a href="#c-hands" data-id="hands" aria-label="Run SB two million times on your own machine"><span>Run SB two million times on your own machine</span></a><a href="#c-quiz" data-id="quiz" aria-label="Test yourself"><span>Test yourself</span></a><a href="#c-next" data-id="next" aria-label="Disambiguation, the C++ model, asymmetric fences"><span>Disambiguation, the C++ model, asymmetric fences</span></a><a href="#c-sources" data-id="sources" aria-label="Papers, docs, and measurements"><span>Papers, docs, and measurements</span></a></nav>
+
+<main class="wrap">
+<div class="group rv">Plain English</div>
+<article class="card rv plain" id="c-plain" data-id="plain">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="20" width="50" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="96" y="20" width="50" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="20" y="56" width="38" height="16" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="102" y="56" width="38" height="16" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="14" y="80" width="132" height="14" rx="3" class="f-plain s-ok" stroke-width="1.5"/><text x="39" y="40" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">Ana</text><text x="121" y="40" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">Ben</text></svg></div>
+<div class="card-body"><div class="kicker">In everyday words</div><h2>Writes wait in an outbox; reads don&#x27;t</h2>
+<div class="brief"><p>Each core drops its writes in a private outbox and keeps working. Its reads look at the shared board, where the outbox notes haven't landed yet. Two people who each post a sign and then check for the other's can both miss.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-plain">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-plain"><div class="deep-inner"><div class="deep-content">
+<p class="dropcap"><strong>Explain it simply.</strong> Picture two office workers, Ana and Ben, sharing one whiteboard. Each has an outbox tray on their desk. When Ana wants to write something on the whiteboard, she doesn't walk over right away: she drops a note in her outbox and carries on working, and a runner later copies the notes onto the board, oldest first. That makes Ana fast, because she never waits for the walk. But when Ana <em>looks</em> at the whiteboard, she sees only what is already up there. Her own notes still sitting in her tray aren't visible to Ben, and Ben's tray isn't visible to her.</p>
+<p>Every modern x86 processor core works this way. The outbox tray is called a <strong>store buffer</strong>. It lets a core keep running after it writes to memory, instead of stalling for tens of cycles while the write travels to the cache. The catch: a core's write can sit privately in its tray while the same core goes on to read something else from shared memory. To the rest of the machine, that read looks like it happened <em>before</em> the write, even though the program said write first.</p>
+<p><strong>Everyday example.</strong> Ana and Ben share one meeting room. The rule is: put up your "I want the room" sign, then check whether the other person's sign is up; if it isn't, take the room. Ana drops "Ana wants the room" in her outbox and immediately glances at the board: no Ben sign. Ben, at the same moment, drops "Ben wants the room" in his outbox and glances: no Ana sign. Both signs are still sitting in outboxes. Both walk into the room. The rule was sound; the outboxes broke it. The fix is a rule that says "empty your outbox before you look": that is a <strong>fence</strong>.</p>
+<p class="mini"><b>Now the same thing, technically.</b></p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Context</div>
+<article class="card rv" id="c-ctx" data-id="ctx">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="30" width="28" height="40" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="50" y="30" width="28" height="40" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="86" y="30" width="28" height="40" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="122" y="30" width="28" height="40" rx="3" class="f-panel s-line" stroke-width="1.5"/><text x="28" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">SC</text><text x="64" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">MESI</text><text x="100" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">OoO</text><text x="136" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">fence</text></svg></div>
+<div class="card-body"><div class="kicker">§1 · Bare-minimum context</div><h2>Six ideas you need first</h2>
+<div class="brief"><p>Sequential consistency, cache coherence (a core must own a line before writing it), out-of-order cores that retire in order, litmus tests, and fences.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-ctx">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-ctx"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><strong>Sequential consistency (SC)</strong>: every thread's operations happen in program order, interleaved into one global order. Lamport, 1979. The model programmers assume by default. (<a href="https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/" target="_blank" rel="noopener">Lamport 1979</a>)</li>
+<li><strong>Memory model</strong>: the contract saying which values a load may return when several cores read and write shared memory.</li>
+<li><strong>Cache coherence (MESI)</strong>: keeps every cache's copy of one line consistent. A core must own a line exclusively (an RFO, "read for ownership") before it may write it. Coherence is per-address; ordering across <em>different</em> addresses is the memory model's job.</li>
+<li><strong>Out-of-order core</strong>: executes instructions as their inputs are ready, then <em>retires</em> them in program order. Stores cannot write the cache until retirement, because they might be on a mispredicted path.</li>
+<li><strong>Litmus test</strong>: a 2–4 thread snippet plus an outcome; the question is whether the model allows it. (<a href="https://github.com/herd/herdtools7" target="_blank" rel="noopener">herdtools7 / diy</a>)</li>
+<li><strong>Fence / barrier</strong>: an instruction that forbids some reordering across it (<code>MFENCE</code>, a <code>LOCK</code>-prefixed instruction, ARM <code>DMB</code>).</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-world" data-id="world">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="12" y="18" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="48" y="18" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="84" y="18" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="120" y="18" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="12" y="54" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="48" y="54" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="84" y="54" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="120" y="54" width="30" height="28" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="12" y="18" width="30" height="28" rx="3" class="f-acc s-acc" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§1b · Real-world context</div><h2>Every x86 chip, and every compiler targeting one, lives by this rule</h2>
+<div class="brief"><p>Intel and AMD cores, GCC/Clang atomics, the JVM's <code>volatile</code>, Linux <code>smp_mb()</code>, Rosetta 2 and RISC-V Ztso. On x86 only a <code>seq_cst</code> store or fence costs an instruction: <code>XCHG</code> or <code>lock or</code>.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-world">Go deeper <span class="chev">▸</span> <small>4 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-world"><div class="deep-inner"><div class="deep-content">
+<p><strong>What it is, in one paragraph.</strong> x86-TSO ("total store order") is the memory model of every Intel and AMD x86 processor. It equals sequential consistency with one exception: a load may complete before an earlier store <em>to a different address</em> becomes visible to other cores. The physical cause is the per-core FIFO store buffer. Owens, Sarkar and Sewell formalised it in 2009 as an abstract machine with exactly that buffer, and proved it equivalent to an axiomatic TSO model in the style of SPARC v8. (<a href="https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf" target="_blank" rel="noopener">TPHOLs 2009 paper</a>)</p>
+<p><strong>Why it exists.</strong> A store that misses in L1 needs exclusive ownership of the line first. That takes tens of cycles from L2/L3 and hundreds from another socket or DRAM. Without a buffer, the core would stall on every such store. The buffer also has to exist for speculation anyway: a store can't touch the cache until it retires. Letting <em>retired</em> stores keep sitting in the buffer, while later loads proceed, is nearly free performance. The price is the one reordering TSO allows. Intel's own manual states it as: "Reads may be reordered with older writes to different locations but not with older writes to the same location." (Intel SDM rule as quoted in Owens et al. §2.3, principle P4.)</p>
+<p><strong>Where it's used.</strong></p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>Role the store-load rule plays there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every x86 CPU (Intel Skylake: 56 store-buffer entries; Golden Cove: 114)</td>
+<td>The hardware itself; buffer size bounds how many stores can be in flight (<a href="https://en.wikichip.org/wiki/intel/microarchitectures/skylake%20(server)" target="_blank" rel="noopener">WikiChip</a>, <a href="https://en.wikipedia.org/wiki/Golden_Cove" target="_blank" rel="noopener">Wikipedia: Golden Cove</a>)</td>
+</tr>
+<tr>
+<td>C/C++ compilers (GCC, Clang)</td>
+<td>Map C++11 atomics to x86: only <code>seq_cst</code> stores/fences emit a locked instruction, everything else is a plain <code>MOV</code></td>
+</tr>
+<tr>
+<td>JVM (HotSpot)</td>
+<td>A Java <code>volatile</code> store needs a StoreLoad barrier after it; on x86 that is a locked instruction or <code>MFENCE</code> (<a href="https://gee.cs.oswego.edu/dl/jmm/cookbook.html" target="_blank" rel="noopener">JSR-133 Cookbook</a>)</td>
+</tr>
+<tr>
+<td>Linux kernel</td>
+<td><code>smp_mb()</code> is the only barrier that orders a prior store against a later load; <code>smp_load_acquire</code>/<code>smp_store_release</code> don't (<a href="https://raw.githubusercontent.com/torvalds/linux/master/Documentation/memory-barriers.txt" target="_blank" rel="noopener">memory-barriers.txt</a>)</td>
+</tr>
+<tr>
+<td>Apple Rosetta 2</td>
+<td>Apple Silicon has a hardware TSO mode so translated x86 code keeps x86 ordering without a fence on every access (the hands-on below exploits this)</td>
+</tr>
+<tr>
+<td>RISC-V <code>Ztso</code></td>
+<td>Optional extension defining RVTSO as a delta from the weak RVWMO model, so x86-style code can be ported or emulated cheaply</td>
+</tr>
+<tr>
+<td>Lock-free libraries (hazard pointers, Dekker-style flags, seqlocks)</td>
+<td>Exactly the code that breaks if the StoreLoad fence is left out</td>
+</tr>
+</tbody>
+</table>
+<p><strong>How it's used.</strong> Practitioners never touch the store buffer directly. They pick a memory order and the compiler picks the instruction. What Clang 21 emits for the same C11 source (compiled during this dive):</p>
+<figure class="fig fig-own" id="fig-codegen"><div class="fig-svg" role="img" aria-label="What Clang 21 emits for the same C11 atomics on x86-64 and AArch64; only the highlighted x86 instructions cost anything."><svg viewBox="0 0 720 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Compiler output for C11 atomics on x86-64 and AArch64"><text x="20" y="28" class="t-ink" text-anchor="start" style="font:600 14px system-ui,sans-serif">Clang 21, -O2, same C11 source</text><text x="200" y="58" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">x86-64</text><text x="470" y="58" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">AArch64</text><rect x="20" y="70" width="680" height="36" rx="4" class="f-panel s-line" stroke-width="1" /><text x="30" y="93" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">seq_cst store</text><rect x="196" y="75" width="256" height="26" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="206" y="93" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">xchg %edi, x(%rip)</text><rect x="466" y="75" width="220" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="476" y="93" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">stlr w0, [x8]</text><rect x="20" y="112" width="680" height="36" rx="4" class="f-panel s-line" stroke-width="1" /><text x="30" y="135" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">release store</text><rect x="196" y="117" width="256" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="206" y="135" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">mov %edi, x(%rip)</text><rect x="466" y="117" width="220" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="476" y="135" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">stlr w0, [x8]</text><rect x="20" y="154" width="680" height="36" rx="4" class="f-panel s-line" stroke-width="1" /><text x="30" y="177" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">seq_cst load</text><rect x="196" y="159" width="256" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="206" y="177" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">mov x(%rip), %eax</text><rect x="466" y="159" width="220" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="476" y="177" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">ldar w0, [x8]</text><rect x="20" y="196" width="680" height="36" rx="4" class="f-panel s-line" stroke-width="1" /><text x="30" y="219" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">seq_cst fence</text><rect x="196" y="201" width="256" height="26" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="206" y="219" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">lock orl $0,-64(%rsp)</text><rect x="466" y="201" width="220" height="26" rx="4" class="f-code s-line" stroke-width="1" /><text x="476" y="219" class="t-ink" text-anchor="start" style="font:400 12px ui-monospace,monospace">dmb ish</text><text x="20" y="256" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">Highlighted: the only x86 instructions that cost anything; both restore the store→load order TSO leaves out.</text></svg></div><figcaption><b>Figure 1.</b> What Clang 21 emits for the same C11 atomics on x86-64 and AArch64; only the highlighted x86 instructions cost anything.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<pre><code class="language-c">atomic_store(&amp;x, v);                                   // x86: xchg  %edi, x(%rip)     ARM: stlr w0,[x8]
+atomic_store_explicit(&amp;x, v, memory_order_release);    // x86: mov   %edi, x(%rip)     ARM: stlr w0,[x8]
+atomic_load(&amp;x);                                       // x86: mov   x(%rip), %eax     ARM: ldar w0,[x8]
+atomic_thread_fence(memory_order_seq_cst);             // x86: lock orl $0,-64(%rsp)   ARM: dmb ish
+</code></pre>
+<p>On x86 the <code>seq_cst</code> store is the only one that costs anything, because it's the only one that needs the StoreLoad order TSO doesn't give for free. The fence is a locked OR to a dead stack slot, not <code>MFENCE</code>.</p>
+<p><strong>When to use it / when not.</strong> Reach for a <code>seq_cst</code> store or full fence only when a thread writes one location and then must read a <em>different</em> location that another thread writes, and correctness depends on at least one of them seeing the other (Dekker, Peterson, hazard-pointer publish-then-recheck, "set flag then check if someone is sleeping"). For publish/consume patterns (write data, then flag; read flag, then data) release/acquire is enough and is free on x86. A sign you picked wrong: a lock-free algorithm that works on a single core and fails under load, or <code>seq_cst</code> everywhere with a hot <code>xchg</code> in the profile.</p>
+<p><strong>Who should care.</strong> Anyone writing lock-free code, synchronisation primitives, kernels, JIT/compiler backends, emulators (x86-on-ARM), or porting x86 code to ARM, where previously hidden ordering bugs appear.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Technical deep dive</div>
+<article class="card rv" id="c-onel" data-id="onel">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="34" width="132" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><text x="80" y="54" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">only W→R</text><line x1="20" y1="76" x2="140" y2="76" class="s-warn" stroke-width="2" stroke-dasharray="3 3"/></svg></div>
+<div class="card-body"><div class="kicker">§2 · The one-liner</div><h2>&quot;x86 is strongly ordered&quot; hides one big exception</h2>
+<div class="brief"><ul><li>A later load may pass an earlier store to a <b>different</b> address.</li><li>Same address: forwarding hides it.</li><li><code>LFENCE</code>/<code>SFENCE</code> don't fix it; <code>MFENCE</code> or <code>LOCK</code> does.</li></ul></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-onel">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-onel"><div class="deep-inner"><div class="deep-content">
+<blockquote class="pullq">
+<p>"x86 is strongly ordered; only stores can be reordered after loads."</p>
+</blockquote>
+<p>What it hides:</p>
+<ol>
+<li><strong>Which direction.</strong> It is a <em>later load</em> passing an <em>earlier store</em> to a different address (W→R). Store→store, load→load and load→store stay ordered.</li>
+<li><strong>Same address is different.</strong> A core always sees its own latest buffered store (store-to-load forwarding). So the reordering is invisible to single-threaded code.</li>
+<li><strong>Why fences cost tens of cycles.</strong> A fence or locked instruction must wait for the whole buffer to drain to L1, so its cost depends on how many store misses are pending.</li>
+<li><strong>Loads still execute out of order.</strong> The core <em>speculatively</em> runs loads early and replays them if another core invalidates the line before retirement. Load→load order is an illusion maintained in hardware.</li>
+<li><strong><code>LFENCE</code>/<code>SFENCE</code> don't help.</strong> For ordinary write-back memory they're no-ops in the model; only <code>MFENCE</code> or a <code>LOCK</code>ed instruction orders store-then-load.</li>
+</ol>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-problem" data-id="problem">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="20" width="56" height="26" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="90" y="20" width="56" height="26" rx="3" class="f-panel s-line" stroke-width="1.5"/><text x="42" y="37" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">r0=0</text><text x="118" y="37" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">r1=0</text><rect x="30" y="62" width="100" height="22" rx="3" class="f-bad s-bad" stroke-width="1.5"/><text x="80" y="77" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">both in</text></svg></div>
+<div class="card-body"><div class="kicker">§3 · The problem</div><h2>Dekker&#x27;s lock lets both threads in on x86</h2>
+<div class="guess" data-g="pair" data-kind="choice" data-ans="2"><p class="g-q"><span class="g-tag">Guess first</span> Which of these pairs (earlier → later, different addresses) may an x86 core reorder?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">load → load</button><button class="g-opt" type="button" data-k="1">store → store</button><button class="g-opt" type="button" data-k="2">store → later load</button><button class="g-opt" type="button" data-k="3">load → later store</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>Store → later load</b>, and only that. Intel: "Reads may be reordered with older writes to different locations."</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>Intel's own Example 7-3 allows <b>EAX = EBX = 0</b>: each store is still buffered when the other core's load reads memory. SC forbids it; every mutual-exclusion protocol of the form "set my flag, read yours" breaks.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-problem">Go deeper <span class="chev">▸</span> <small>2 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-problem"><div class="deep-inner"><div class="deep-content">
+<div class="pull"><b>0 / 0</b><span>both loads miss both stores: forbidden under SC, legal on every x86 chip</span></div>
+<p>Lamport's SC is the obvious contract, but enforcing it literally means a core can't let a load run until every earlier store is globally visible. A store miss costs an RFO: roughly 15–20 cycles to L2, 40–80 to L3, a few hundred to DRAM or a remote socket (typical ranges, not from one source). With one store every few instructions, stalling on each would cut throughput by large factors.</p>
+<p>So hardware gave every core a private FIFO store buffer: stores retire into it, drain to L1 in order, and later loads go ahead. This is invisible to a single thread (forwarding makes it read its own stores) and to most multi-threaded code. It breaks one family of algorithms: those that <strong>write my flag, then read yours</strong>.</p>
+<p>Intel's manual, as quoted in the x86-TSO paper (Example 7-3, "Loads May be Reordered with Older Stores"):</p>
+<pre><code>proc 0:  MOV [x] ← 1
+         MOV EAX ← [y]
+proc 1:  MOV [y] ← 1
+         MOV EBX ← [x]
+Allowed: EAX = 0 ∧ EBX = 0
+</code></pre>
+<p>Under SC, at least one store is first in the global order, so at least one load sees 1. Under TSO both loads can see 0: each store is still in its own buffer when the other core's load reads memory. Dekker's and Peterson's mutual-exclusion entry protocols are exactly this pattern, so on x86 both threads can enter the critical section.</p>
+<p>The second problem was documentary. Before 2008–09, Intel's and AMD's manuals described "processor ordering" in informal prose that was ambiguous, and in places too weak or contradicted by real hardware. That is what pushed Owens, Sarkar and Sewell to give x86 a precise model that matched both the vendors' litmus examples and observed behaviour.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-model" data-id="model">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="12" width="132" height="18" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="24" y="38" width="50" height="26" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="86" y="38" width="50" height="26" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="30" y="44" width="16" height="14" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="50" y="44" width="16" height="14" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="14" y="74" width="132" height="18" rx="3" class="f-plain s-ok" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§4 · Mental model</div><h2>A FIFO conveyor belt per core, one shared memory</h2>
+<div class="brief"><p>Writes go on your belt; reads check your belt first, then memory; the belt drains oldest-first; a fence waits for an empty belt. That's exactly the x86-TSO abstract machine. Real cores add speculative loads and a 56–114-entry finite buffer.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-model">Go deeper <span class="chev">▸</span> <small>3 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-model"><div class="deep-inner"><div class="deep-content">
+<p><strong>Picture:</strong> each core has a private conveyor belt (FIFO) between itself and one shared memory. Writes go on the belt; the belt delivers them in order, whenever it likes. Reads first look at your own belt (newest matching entry wins), then at memory. A fence means "stop until your belt is empty." A locked instruction means "grab the global lock, empty your belt, do the read-modify-write directly on memory, empty again, release."</p>
+<p>That is exactly the x86-TSO abstract machine:</p>
+<figure class="fig fig-own" id="fig-machine"><div class="fig-svg" role="img" aria-label="The x86-TSO abstract machine: a FIFO write buffer per hardware thread above one shared memory."><svg viewBox="0 0 780 365" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="x86-TSO abstract machine: threads with FIFO write buffers above a shared memory and a global lock"><defs><marker id="machine-m-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="f-mute"/></marker></defs><rect x="60" y="20" width="180" height="50" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="150" y="50" class="t-ink" text-anchor="middle" style="font:600 13px system-ui,sans-serif">Thread 0</text><rect x="80" y="100" width="140" height="120" rx="6" class="f-code s-line" stroke-width="1.5" /><text x="150" y="92" class="t-mute" text-anchor="middle" style="font:400 12px system-ui,sans-serif">FIFO write buffer</text><rect x="92" y="112" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><text x="150" y="130" class="t-ink" text-anchor="middle" style="font:400 12px ui-monospace,monospace">W x=1</text><rect x="92" y="146" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><text x="150" y="164" class="t-ink" text-anchor="middle" style="font:400 12px ui-monospace,monospace">W y=2</text><rect x="92" y="180" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><text x="150" y="198" class="t-ink" text-anchor="middle" style="font:400 12px ui-monospace,monospace">W z=0</text><line x1="150" y1="70" x2="150" y2="100" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><line x1="150" y1="220" x2="150" y2="270" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><path d="M90 70 C 50 140, 50 220, 100 270" class="s-acc" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#machine-m-ah)"/><rect x="300" y="20" width="180" height="50" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="390" y="50" class="t-ink" text-anchor="middle" style="font:600 13px system-ui,sans-serif">Thread 1</text><rect x="320" y="100" width="140" height="120" rx="6" class="f-code s-line" stroke-width="1.5" /><text x="390" y="92" class="t-mute" text-anchor="middle" style="font:400 12px system-ui,sans-serif">FIFO write buffer</text><rect x="332" y="112" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><text x="390" y="130" class="t-ink" text-anchor="middle" style="font:400 12px ui-monospace,monospace">W y=1</text><rect x="332" y="146" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><rect x="332" y="180" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><line x1="390" y1="70" x2="390" y2="100" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><line x1="390" y1="220" x2="390" y2="270" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><path d="M330 70 C 290 140, 290 220, 340 270" class="s-acc" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#machine-m-ah)"/><rect x="540" y="20" width="180" height="50" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="630" y="50" class="t-ink" text-anchor="middle" style="font:600 13px system-ui,sans-serif">Thread n</text><rect x="560" y="100" width="140" height="120" rx="6" class="f-code s-line" stroke-width="1.5" /><text x="630" y="92" class="t-mute" text-anchor="middle" style="font:400 12px system-ui,sans-serif">FIFO write buffer</text><rect x="572" y="112" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><text x="630" y="130" class="t-ink" text-anchor="middle" style="font:400 12px ui-monospace,monospace">W z=5</text><rect x="572" y="146" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><rect x="572" y="180" width="116" height="26" rx="4" class="f-hl s-warn" stroke-width="1.5" /><line x1="630" y1="70" x2="630" y2="100" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><line x1="630" y1="220" x2="630" y2="270" class="s-mute" stroke-width="1.5" marker-end="url(#machine-m-ah)"/><path d="M570 70 C 530 140, 530 220, 580 270" class="s-acc" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#machine-m-ah)"/><text x="510" y="50" class="t-mute" text-anchor="middle" style="font:400 18px system-ui,sans-serif">· · ·</text><rect x="60" y="272" width="660" height="56" rx="6" class="f-plain s-ok" stroke-width="1.5" /><text x="390" y="305" class="t-ink" text-anchor="middle" style="font:400 13px system-ui,sans-serif">Shared memory  (one value per address; coherence makes the caches act like this)</text><text x="60" y="352" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">dashed: a read checks its own buffer first (newest match wins), else memory · solid: buffer drains oldest-first · LOCK'd ops take a global lock with an empty buffer</text></svg></div><figcaption><b>Figure 2.</b> The x86-TSO abstract machine: a FIFO write buffer per hardware thread above one shared memory.<span class="fig-cite">Original diagram · adapted from <a href="https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf" target="_blank" rel="noopener">Owens, Sarkar, Sewell, &quot;A Better x86 Memory Model: x86-TSO&quot;, TPHOLs 2009</a> · §3.1</span></figcaption></figure>
+<ul>
+<li>"p can write v to its write buffer for address a at any time."</li>
+<li>"p can read v from its write buffer for address a if p is not blocked and has v as the newest write to a in its buffer."</li>
+<li>"p can read v from memory at address a if p is not blocked, has no buffered writes to a, and the memory does contain v at a."</li>
+<li>"if p is not blocked, it can silently dequeue the oldest write from its write buffer to memory."</li>
+<li>"if p's write buffer is empty, it can execute an MFENCE."</li>
+</ul>
+<p><strong>Where the picture breaks.</strong></p>
+<ul>
+<li>Real hardware has no single shared memory: it has per-core caches with a coherence protocol. The model works because coherence makes the L1s behave like one memory once a store has left the buffer: x86 stores become visible to all other cores at once (multi-copy atomic for other cores).</li>
+<li>Loads in real cores are not executed in order. They run speculatively early; the core snoops invalidations and replays a load (a "memory-ordering machine clear") if its line was stolen before it retired. The model hides this; it shows up only as performance.</li>
+<li>The real buffer is finite (56 entries on Skylake). The model's buffer is unbounded; a full buffer just stalls the core.</li>
+<li>Non-temporal stores, write-combining memory and string ops are weaker than the model. Intel's rules list them as exceptions to "writes are not reordered with other writes."</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-mech" data-id="mech">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="16" y="30" width="22" height="30" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="42" y="30" width="22" height="30" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="68" y="30" width="22" height="30" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="94" y="30" width="22" height="30" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="120" y="30" width="22" height="30" rx="3" class="f-code s-line" stroke-width="1.5"/><path d="M120 76 C 100 92, 40 92, 24 64" class="s-acc" stroke-width="2" fill="none"/><rect x="140" y="30" width="10" height="30" rx="3" class="f-ok" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§5 · The mechanism, traced</div><h2>Both loads finish before either store drains</h2>
+<div class="guess" data-g="fwd" data-kind="choice" data-ans="2"><p class="g-q"><span class="g-tag">Guess first</span> Core 0 runs x = 1; r = x. Another core never touches x. Can r be 0?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">Yes, often</button><button class="g-opt" type="button" data-k="1">Yes, rarely</button><button class="g-opt" type="button" data-k="2">Never</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>Never.</b> A load checks its own store buffer first and takes the newest matching write (store-to-load forwarding). The reordering is only visible to <i>other</i> cores.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>Store x=1 → buffer. Store y=1 → buffer. Each load misses its own buffer and reads 0 from memory. Then the buffers drain. With <code>MFENCE</code>, the second core to fence sees a 1.</p><p class="mini">Step-through with a fence toggle inside.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-mech">Go deeper <span class="chev">▸</span> <small>3 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-mech"><div class="deep-inner"><div class="deep-content">
+<p>One run of the SB test on two cores, x and y in different cache lines, both initially 0 in memory and in nobody's buffer. Assume each line currently lives in the <em>other</em> core's cache (the worst case for the stores).</p>
+<style>
+#mech-svg .box{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+#mech-svg .sb{fill:var(--code);stroke:var(--line);stroke-width:1.5}
+#mech-svg .ent{fill:var(--hl);stroke:var(--warn);stroke-width:1.5}
+#mech-svg .mem{fill:var(--plain);stroke:var(--ok);stroke-width:1.5}
+#mech-svg .hot{stroke:var(--accent);stroke-width:3}
+#mech-svg .lab{fill:var(--mute);font:12px system-ui,sans-serif}
+#mech-svg .big{fill:var(--ink);font:700 15px ui-monospace,monospace}
+#mech-svg .val{fill:var(--ink);font:13px ui-monospace,monospace}
+#mech-svg .bad{fill:var(--bad);font:700 14px system-ui,sans-serif}
+#mech-svg .ok{fill:var(--ok);font:700 14px system-ui,sans-serif}
+#mech-svg .arr{stroke:var(--accent2);stroke-width:2;fill:none;marker-end:url(#mech-ah)}
+</style>
+<div class="widget" role="group" aria-label="SB litmus test step-through on the x86-TSO machine">
+<div class="ctl"><label><input type="checkbox" id="mech-fence"> put an MFENCE after each store</label></div>
+<svg id="mech-svg" viewBox="0 0 640 300" role="img" aria-label="Two cores with store buffers above a shared memory"></svg>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<script>
+(function(){
+  var svg=document.getElementById('mech-svg'),info=document.getElementById('mech-info'),num=document.getElementById('mech-n'),fence=document.getElementById('mech-fence');
+  // state: sb0, sb1 (arrays), mem {x,y}, eax, ebx, hot (which part to highlight), arrow (from,to), text
+  var NOF=[
+    {sb0:[],sb1:[],x:0,y:0,eax:'–',ebx:'–',t:'Start. x and y are 0 in memory. Core 0 will run <code>x=1; EAX=y</code>, Core 1 <code>y=1; EBX=x</code>.'},
+    {sb0:['x=1'],sb1:[],x:0,y:0,eax:'–',ebx:'–',hot:'sb0',t:'Core 0 stores x=1. It goes into Core 0\'s store buffer, not memory. The core moves on immediately.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'–',ebx:'–',hot:'sb1',t:'Core 1 stores y=1. Same thing: buffered, invisible to Core 0.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'0',ebx:'–',hot:'eax',ar:'y0',t:'Core 0 loads y. No y in its own buffer, so it reads memory: <b>y = 0</b>.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'0',ebx:'0',hot:'ebx',ar:'x1',t:'Core 1 loads x. No x in its buffer, memory says <b>x = 0</b>.'},
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'0',ebx:'0',hot:'memx',t:'Core 0\'s buffer drains: x=1 reaches memory. Too late, Core 1 already read x.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'0',hot:'memy',end:'bad',t:'Core 1\'s buffer drains. Final: <b>EAX=0, EBX=0</b>. No interleaving of the program text can produce this; TSO allows it.'}
+  ];
+  var FEN=[
+    NOF[0],NOF[1],NOF[2],
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'–',ebx:'–',hot:'memx',t:'Core 0 hits MFENCE: it may not load until its buffer is empty, so x=1 drains to memory first.'},
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'0',ebx:'–',hot:'eax',ar:'y0',t:'Core 0 loads y = 0. Fine: Core 1\'s store is still buffered.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'–',hot:'memy',t:'Core 1 hits its MFENCE: y=1 drains.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'1',hot:'ebx',ar:'x1',end:'ok',t:'Core 1 loads x and sees <b>1</b>. Whichever fence finishes second sees the other store, so 0/0 is gone.'}
+  ];
+  var i=0;
+  function seq(){return fence.checked?FEN:NOF;}
+  function sbBox(x,arr,hot){
+    var s='<rect x="'+x+'" y="96" width="200" height="40" rx="6" class="sb'+(hot?' hot':'')+'"/>';
+    arr.forEach(function(e,k){s+='<rect x="'+(x+8+k*64)+'" y="103" width="58" height="26" rx="4" class="ent"/><text x="'+(x+37+k*64)+'" y="121" text-anchor="middle" class="val">'+e+'</text>';});
+    if(!arr.length)s+='<text x="'+(x+100)+'" y="121" text-anchor="middle" class="lab">empty</text>';
+    return s;
+  }
+  function draw(){
+    var S=seq()[i],h=S.hot||'';
+    var s='<defs><marker id="mech-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--accent2)"/></marker></defs>';
+    s+='<rect x="40" y="14" width="200" height="56" rx="8" class="box"/><text x="52" y="34" class="lab">Core 0</text><text x="52" y="58" class="big'+'">EAX = '+S.eax+'</text>';
+    s+='<rect x="400" y="14" width="200" height="56" rx="8" class="box"/><text x="412" y="34" class="lab">Core 1</text><text x="412" y="58" class="big">EBX = '+S.ebx+'</text>';
+    if(h==='eax')s+='<rect x="40" y="14" width="200" height="56" rx="8" class="box hot" fill="none"/>';
+    if(h==='ebx')s+='<rect x="400" y="14" width="200" height="56" rx="8" class="box hot" fill="none"/>';
+    s+='<text x="40" y="90" class="lab">store buffer 0 (FIFO)</text>'+sbBox(40,S.sb0,h==='sb0');
+    s+='<text x="400" y="90" class="lab">store buffer 1 (FIFO)</text>'+sbBox(400,S.sb1,h==='sb1');
+    s+='<rect x="120" y="190" width="400" height="64" rx="8" class="mem"/><text x="132" y="208" class="lab">shared memory (L1s kept coherent)</text>';
+    s+='<rect x="170" y="216" width="120" height="30" rx="5" class="box'+(h==='memx'?' hot':'')+'"/><text x="230" y="236" text-anchor="middle" class="big">x = '+S.x+'</text>';
+    s+='<rect x="350" y="216" width="120" height="30" rx="5" class="box'+(h==='memy'?' hot':'')+'"/><text x="410" y="236" text-anchor="middle" class="big">y = '+S.y+'</text>';
+    if(S.ar==='y0')s+='<path d="M410 214 C 380 160, 260 150, 200 72" class="arr"/>';
+    if(S.ar==='x1')s+='<path d="M230 214 C 270 160, 400 150, 470 72" class="arr"/>';
+    if(S.end==='bad')s+='<text x="320" y="286" text-anchor="middle" class="bad">EAX=0 ∧ EBX=0: forbidden under SC</text>';
+    if(S.end==='ok')s+='<text x="320" y="286" text-anchor="middle" class="ok">fenced: at least one load sees 1</text>';
+    svg.innerHTML=s;
+    info.innerHTML=S.t; num.textContent='step '+(i+1)+' / '+seq().length;
+    document.getElementById('mech-prev').disabled=i===0;
+    document.getElementById('mech-next').disabled=i===seq().length-1;
+  }
+  document.getElementById('mech-prev').onclick=function(){if(i>0){i--;draw();}};
+  document.getElementById('mech-next').onclick=function(){if(i<seq().length-1){i++;draw();}};
+  fence.onchange=function(){i=0;draw();};
+  draw();
+})();
+</script>
+
+<pre><code>            Core 0                         Core 1
+ t0   ST [x]=1 → SB0: [x=1]          ST [y]=1 → SB1: [y=1]
+      (RFO for line x issued;         (RFO for line y issued;
+       ~40+ cycles to complete)        ~40+ cycles)
+ t1   LD [y]: SB0 has no y →          LD [x]: SB1 has no x →
+      read cache/memory: y = 0        read cache/memory: x = 0
+      EAX = 0                         EBX = 0
+ t2   both loads retire. Both stores are still in their buffers.
+ t3   RFO completes, SB0 drains:      RFO completes, SB1 drains:
+      memory x = 1                    memory y = 1
+ final: EAX = 0, EBX = 0   ← impossible under SC, legal under TSO
+</code></pre>
+<p>The step-by-step version, in the abstract machine's terms:</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Event (TSO rule)</th>
+<th>SB0</th>
+<th>SB1</th>
+<th>Memory x,y</th>
+<th>EAX</th>
+<th>EBX</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>init</td>
+<td>–</td>
+<td>–</td>
+<td>0,0</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>1</td>
+<td>P0 write x=1 into its buffer</td>
+<td>x=1</td>
+<td>–</td>
+<td>0,0</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>2</td>
+<td>P1 write y=1 into its buffer</td>
+<td>x=1</td>
+<td>y=1</td>
+<td>0,0</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>3</td>
+<td>P0 reads y: no y in SB0 → memory</td>
+<td>x=1</td>
+<td>y=1</td>
+<td>0,0</td>
+<td>0</td>
+<td>–</td>
+</tr>
+<tr>
+<td>4</td>
+<td>P1 reads x: no x in SB1 → memory</td>
+<td>x=1</td>
+<td>y=1</td>
+<td>0,0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>5</td>
+<td>SB0 drains (dequeue oldest)</td>
+<td>–</td>
+<td>y=1</td>
+<td>1,0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>6</td>
+<td>SB1 drains</td>
+<td>–</td>
+<td>–</td>
+<td>1,1</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>With MFENCE</strong> after each store: step 3 can't happen until SB0 is empty, so x=1 is in memory before P0 reads y. Whichever core's fence finishes second is guaranteed to see the other's store. The outcome 0/0 disappears.</p>
+<p><strong>Store forwarding</strong> (same address): if P0 instead did <code>ST [x]=1; LD [x]</code>, the load hits SB0's newest x entry and returns 1, even though memory still holds 0. A core never sees its own stores out of order.</p>
+<p><strong>What real cores add.</strong> A load can't simply skip ahead if an older store's address isn't known yet: maybe they alias. Cores predict "no alias" (memory disambiguation), run the load early, and check when the store address resolves; on a mismatch they flush and re-execute. That prediction is what <em>Speculative Store Bypass</em> (Spectre variant 4, CVE-2018-3639) abuses: the load transiently reads a stale value it should have gotten forwarded from the store.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-math" data-id="math">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><text x="14" y="30" class="t-ink" text-anchor="start" style="font:11px system-ui,sans-serif">L&lt;L  L&lt;S  S&lt;S</text><text x="14" y="56" class="t-ink" text-anchor="start" style="font:11px system-ui,sans-serif">S&lt;L  ✗</text><line x1="14" y1="66" x2="146" y2="66" class="s-line" stroke-width="2" /><text x="14" y="88" class="t-mute" text-anchor="start" style="font:11px system-ui,sans-serif">+ forwarding</text></svg></div>
+<div class="card-body"><div class="kicker">§6 · The math</div><h2>TSO = SC minus one program-order edge</h2>
+<div class="guess" data-g="outcomes" data-kind="range" data-min="0" data-max="4" data-lo="3" data-hi="3" data-tol="0" data-unit=""><p class="g-q"><span class="g-tag">Guess first</span> SB has four possible (EAX, EBX) results. How many does sequential consistency allow?</p><div class="g-ctl"><input type="range" min="0" max="4" step="1" value="2" aria-label="Your guess"><output>2</output><button class="g-lock" type="button">Lock it in</button></div><div class="g-scale" aria-hidden="true"><i class="g-band"></i><i class="g-you"></i><span>0</span><span>4</span></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>3</b>: (0,1), (1,0), (1,1). (0,0) needs a cycle in the memory order. TSO allows all 4.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>TSO keeps L→L, L→S and S→S in the global memory order and drops <b>S→L</b>. A load returns the latest store to its address that is in memory <i>or</i> earlier in its own thread. Of four SB outcomes, SC allows 3, TSO all 4.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-math">Go deeper <span class="chev">▸</span> <small>4 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-math"><div class="deep-inner"><div class="deep-content">
+<div class="pull"><b>33 cycles</b><span>MFENCE throughput on Skylake (uops.info), the price of putting the missing edge back</span></div>
+<p>A TSO execution is a set of memory events with two orders:</p>
+<ul>
+<li><code>&lt;p</code> <strong>program order</strong>: per thread, the order instructions appear.</li>
+<li><code>&lt;m</code> <strong>memory order</strong>: one total order over all events, the order they hit shared memory.</li>
+</ul>
+<p>SC demands <code>&lt;m</code> respect all of <code>&lt;p</code>. TSO (SPARC v8 style, which Owens et al. prove equivalent to the x86-TSO buffer machine) demands only:</p>
+<div class="eq">L₁ &lt;<sub>p</sub> L₂ ⇒ L₁ &lt;<sub>m</sub> L₂ &nbsp;&nbsp; L &lt;<sub>p</sub> S ⇒ L &lt;<sub>m</sub> S &nbsp;&nbsp; S₁ &lt;<sub>p</sub> S₂ ⇒ S₁ &lt;<sub>m</sub> S₂<br><small>→ in plain terms: load→load, load→store and store→store program order is kept globally. The fourth pair, store→load, is missing.</small></div>
+
+<p>Fences put the missing edge back:</p>
+<div class="eq">S &lt;<sub>p</sub> F &lt;<sub>p</sub> L ⇒ S &lt;<sub>m</sub> L<br><small>→ in plain terms: a store before an MFENCE (or locked op) hits memory before any load after it.</small></div>
+
+<p>And the value rule, which is where the store buffer lives:</p>
+<div class="eq">val(L) = val( max<sub>&lt;m</sub> { S : addr(S) = addr(L) ∧ (S &lt;<sub>m</sub> L ∨ S &lt;<sub>p</sub> L) } )<br><small>→ in plain terms: a load returns the latest store to its address that is either already in memory, or earlier in its own thread. The second option is store forwarding: your own pending store counts even if it is not in memory yet.</small></div>
+
+<p><strong>Why this form.</strong> Drop the <code>S &lt;p L</code> disjunct and a thread could read an older value than its own last write: single-threaded code would break. Add <code>S &lt;p L ⇒ S &lt;m L</code> and you're back at SC, which would forbid the buffer. The value rule's "or earlier in my own thread" is precisely what lets a store be in the buffer (not yet in <code>&lt;m</code>) yet visible to its own core.</p>
+<p><strong>Checking SB.</strong> Events: a = W x 1, b = R y, c = W y 1, d = R x, with a &lt;p b and c &lt;p d. For EAX = EBX = 0 we need b &lt;m c (b reads y before c writes it) and d &lt;m a. Under SC, a &lt;m b and c &lt;m d too, giving a &lt;m b &lt;m c &lt;m d &lt;m a: a cycle, so no total order exists. Under TSO the W→R edges a→b and c→d aren't required, so the order b, d, a, c (both reads first, then both writes) is a valid total order. With a fence, a &lt;m b and c &lt;m d come back and the cycle returns.</p>
+<p>Of the four (EAX, EBX) outcomes, SC allows 3 and TSO allows all 4.</p>
+<figure class="fig fig-own" id="fig-cycle"><div class="fig-svg" role="img" aria-label="SB as an event graph: with the store→load program-order edges there is a cycle, so (0,0) is impossible under SC; TSO drops those edges."><svg viewBox="0 0 640 362" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SB litmus test as an event graph; the cycle exists only with the store-to-load program-order edges"><defs><marker id="cycle-c-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="f-mute"/></marker></defs><rect x="40" y="48" width="160" height="44" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="120" y="75" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">a: W x=1</text><rect x="40" y="208" width="160" height="44" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="120" y="235" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">b: R y → 0</text><rect x="440" y="48" width="160" height="44" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="520" y="75" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">c: W y=1</text><rect x="440" y="208" width="160" height="44" rx="6" class="f-panel s-line" stroke-width="1.5" /><text x="520" y="235" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">d: R x → 0</text><line x1="120" y1="92" x2="120" y2="206" class="s-bad" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#cycle-c-ah)"/><text x="132" y="152" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">po (W→R): SC keeps,</text><text x="132" y="168" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">TSO drops</text><line x1="520" y1="92" x2="520" y2="206" class="s-bad" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#cycle-c-ah)"/><text x="508" y="152" class="t-mute" text-anchor="end" style="font:400 12px system-ui,sans-serif">po (W→R): SC keeps,</text><text x="508" y="168" class="t-mute" text-anchor="end" style="font:400 12px system-ui,sans-serif">TSO drops</text><line x1="200" y1="222" x2="440" y2="88" class="s-acc" stroke-width="2"  marker-end="url(#cycle-c-ah)"/><line x1="440" y1="238" x2="200" y2="82" class="s-acc2" stroke-width="2"  marker-end="url(#cycle-c-ah)"/><line x1="40" y1="290" x2="70" y2="290" class="s-acc" stroke-width="3"/><text x="78" y="295" class="t-ink" text-anchor="start" style="font:400 12px system-ui,sans-serif">b read y before c wrote it (from-read)</text><line x1="340" y1="290" x2="370" y2="290" class="s-acc2" stroke-width="3"/><text x="378" y="295" class="t-ink" text-anchor="start" style="font:400 12px system-ui,sans-serif">d read x before a wrote it</text><text x="320" y="328" class="t-ink" text-anchor="middle" style="font:400 13px system-ui,sans-serif">SC keeps the dashed edges: a→b→c→d→a is a cycle, so no single order exists.</text><text x="320" y="348" class="t-ink" text-anchor="middle" style="font:400 13px system-ui,sans-serif">TSO drops them: the order b, d, a, c is valid, and both loads return 0.</text></svg></div><figcaption><b>Figure 3.</b> SB as an event graph: with the store→load program-order edges there is a cycle, so (0,0) is impossible under SC; TSO drops those edges.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<p><strong>How big must the buffer be?</strong> Little's law: entries in flight = store rate × time each spends in the buffer. At 1 store/cycle and ~50 cycles to drain a store that misses to L3, you need ~50 entries to never stall. Skylake has 56, Golden Cove 114. (This is a back-of-envelope sizing argument, not a vendor statement; real drain times vary a lot.)</p>
+<p><strong>Fence cost.</strong> A fence waits for the buffer to drain, so its latency ≈ time to retire every pending store: near-free with an empty buffer, hundreds of cycles behind a pending DRAM miss. uops.info's isolated measurements: <code>MFENCE</code> throughput 33 cycles on Skylake, 38 on Alder Lake-P, ~58 on Zen 4; <code>XCHG m64,r64</code> throughput 18 on Skylake and 17 on Alder Lake-P. (<a href="https://www.uops.info/html-instr/MFENCE.html" target="_blank" rel="noopener">MFENCE</a>, <a href="https://www.uops.info/html-instr/XCHG_M64_R64.html" target="_blank" rel="noopener">XCHG</a>)</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-why" data-id="why">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="18" y="30" width="26" height="40" rx="3" class="f-hl s-warn" stroke-width="1.5"/><rect x="52" y="30" width="26" height="40" rx="3" class="f-plain s-ok" stroke-width="1.5"/><rect x="86" y="30" width="26" height="40" rx="3" class="f-plain s-ok" stroke-width="1.5"/><rect x="120" y="30" width="26" height="40" rx="3" class="f-plain s-ok" stroke-width="1.5"/><text x="31" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">W→R</text></svg></div>
+<div class="card-body"><div class="kicker">§7 · Why it works</div><h2>It drops the one ordering that costs the most and breaks the least</h2>
+<div class="brief"><p>Stores are slow (ownership misses) and nothing in the same thread waits on their visibility. Publish-then-flag and check-then-read stay ordered, so release/acquire is free on x86.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-why">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-why"><div class="deep-inner"><div class="deep-content">
+<p>The core insight: <strong>store→load is the only reordering that buys a lot and breaks little.</strong></p>
+<ul>
+<li>It buys a lot because stores are the slow side (RFO, cache misses) and nothing in the same thread depends on a store finishing, only on its <em>value</em>, which forwarding provides.</li>
+<li>It breaks little because most synchronisation is "publish then flag" (store→store) and "check flag then read" (load→load). Both remain ordered on x86, so release/acquire costs nothing.</li>
+</ul>
+<p>Ablation:</p>
+<ul>
+<li><strong>Remove FIFO drain</strong> (let buffers drain out of order) → store→store reordering → you get PSO (SPARC partial store order). Message passing breaks: a reader sees the flag before the data.</li>
+<li><strong>Remove forwarding</strong> → a thread reads stale values of its own writes; every store then needs to drain before a later load to the same address: a huge stall.</li>
+<li><strong>Remove the single shared memory</strong> (let a store become visible to some cores before others) → IRIW ("independent reads of independent writes") can disagree on the order of two writes. POWER allows that; x86 doesn't.</li>
+<li><strong>Remove load→load ordering</strong> (ARM/POWER do) → message passing needs an acquire on the reader side.</li>
+<li><strong>Remove the buffer entirely</strong> → SC, at the cost of stalling on every store miss.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-knobs" data-id="knobs">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="20" width="132" height="10" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="14" y="20" width="60" height="10" rx="3" class="f-acc" stroke-width="1.5"/><rect x="14" y="46" width="132" height="10" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="14" y="46" width="100" height="10" rx="3" class="f-acc2" stroke-width="1.5"/><rect x="14" y="72" width="132" height="10" rx="3" class="f-code s-line" stroke-width="1.5"/><rect x="14" y="72" width="30" height="10" rx="3" class="f-ok" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§8 · Design knobs &amp; alternatives</div><h2>Compilers fence with XCHG, not MFENCE</h2>
+<div class="guess" data-g="fence" data-kind="choice" data-ans="2"><p class="g-q"><span class="g-tag">Guess first</span> What does Clang emit on x86 for a seq_cst thread fence?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">MFENCE</button><button class="g-opt" type="button" data-k="1">LFENCE; SFENCE</button><button class="g-opt" type="button" data-k="2">lock orl $0,(stack)</button><button class="g-opt" type="button" data-k="3">nothing</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b><code>lock orl $0,-64(%rsp)</code></b>: any locked instruction drains the store buffer, and isolated it's cheaper than <code>MFENCE</code> (uops.info: 33 cycles for MFENCE on Skylake vs 18 for XCHG).</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>x86-TSO sits between SC and PSO/ARM/POWER. Store buffers grew from 42 to 114 entries. Measured in isolation, <code>MFENCE</code> takes 33 cycles on Skylake and <code>XCHG</code> 18, so <code>seq_cst</code> stores use <code>XCHG</code> and fences use <code>lock or</code>.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-knobs">Go deeper <span class="chev">▸</span> <small>2 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-knobs"><div class="deep-inner"><div class="deep-content">
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>W→R</th>
+<th>W→W</th>
+<th>R→R / R→W</th>
+<th>Multi-copy atomic</th>
+<th>Who</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SC</td>
+<td>ordered</td>
+<td>ordered</td>
+<td>ordered</td>
+<td>yes</td>
+<td>MIPS R10000 (with speculation), textbooks</td>
+</tr>
+<tr>
+<td>TSO</td>
+<td><strong>reorders</strong></td>
+<td>ordered</td>
+<td>ordered</td>
+<td>other-MCA</td>
+<td>x86, SPARC TSO, RISC-V Ztso, Apple TSO mode</td>
+</tr>
+<tr>
+<td>PSO</td>
+<td>reorders</td>
+<td><strong>reorders</strong></td>
+<td>ordered</td>
+<td>other-MCA</td>
+<td>SPARC PSO</td>
+</tr>
+<tr>
+<td>ARMv8 / RVWMO</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>other-MCA (since the 2017 ARMv8 revision)</td>
+<td>Arm, RISC-V</td>
+</tr>
+<tr>
+<td>POWER</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>reorders</td>
+<td><strong>no</strong></td>
+<td>IBM POWER</td>
+</tr>
+</tbody>
+</table>
+<p>Knobs inside an x86 core:</p>
+<figure class="fig fig-own" id="fig-matrix"><div class="fig-svg" role="img" aria-label="Which access pairs each memory model lets hardware reorder."><svg viewBox="0 0 760 305" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Table of which access pairs SC, TSO, PSO, ARMv8 and POWER may reorder"><text x="20" y="30" class="t-ink" text-anchor="start" style="font:600 14px system-ui,sans-serif">May the hardware reorder this pair (different addresses)?</text><text x="28" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">model</text><text x="178" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">W→R</text><text x="278" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">W→W</text><text x="378" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">R→R</text><text x="478" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">R→W</text><text x="578" y="64" class="t-mute" text-anchor="start" style="font:600 12px system-ui,sans-serif">multi-copy atomic</text><rect x="20" y="76" width="720" height="34" rx="4" class="f-panel s-line" stroke-width="1" /><text x="28" y="98" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">SC</text><rect x="178" y="81" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="220.0" y="98" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="278" y="81" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="320.0" y="98" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="378" y="81" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="420.0" y="98" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="478" y="81" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="520.0" y="98" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><text x="655.0" y="98" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="20" y="116" width="720" height="34" rx="4" class="f-panel s-line" stroke-width="1" /><text x="28" y="138" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">x86-TSO</text><rect x="178" y="121" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="220.0" y="138" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="278" y="121" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="320.0" y="138" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="378" y="121" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="420.0" y="138" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="478" y="121" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="520.0" y="138" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><text x="655.0" y="138" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes*</text><rect x="20" y="156" width="720" height="34" rx="4" class="f-panel s-line" stroke-width="1" /><text x="28" y="178" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">PSO</text><rect x="178" y="161" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="220.0" y="178" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="278" y="161" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="320.0" y="178" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="378" y="161" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="420.0" y="178" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><rect x="478" y="161" width="84" height="24" rx="4" class="f-plain s-ok" stroke-width="1" /><text x="520.0" y="178" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><text x="655.0" y="178" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes*</text><rect x="20" y="196" width="720" height="34" rx="4" class="f-panel s-line" stroke-width="1" /><text x="28" y="218" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">ARMv8 / RVWMO</text><rect x="178" y="201" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="220.0" y="218" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="278" y="201" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="320.0" y="218" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="378" y="201" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="420.0" y="218" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="478" y="201" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="520.0" y="218" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><text x="655.0" y="218" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes*</text><rect x="20" y="236" width="720" height="34" rx="4" class="f-panel s-line" stroke-width="1" /><text x="28" y="258" class="t-ink" text-anchor="start" style="font:600 13px system-ui,sans-serif">POWER</text><rect x="178" y="241" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="220.0" y="258" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="278" y="241" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="320.0" y="258" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="378" y="241" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="420.0" y="258" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><rect x="478" y="241" width="84" height="24" rx="4" class="f-hl s-warn" stroke-width="1" /><text x="520.0" y="258" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">yes</text><text x="655.0" y="258" class="t-ink" text-anchor="middle" style="font:400 13px ui-monospace,monospace">no</text><text x="20" y="292" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">* other-multi-copy-atomic: a core may see its own store early (forwarding); all other cores see it at once.</text></svg></div><figcaption><b>Figure 4.</b> Which access pairs each memory model lets hardware reorder.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<ul>
+<li><strong>Store buffer depth</strong> (42 → 56 → 114 entries over Broadwell → Skylake → Golden Cove): deeper hides longer misses and more bursty store streams, but a fence then has more to drain.</li>
+<li><strong>Which barrier</strong>: <code>MFENCE</code> also orders non-temporal and write-combining stores and <code>CLFLUSH</code>, so it is heavier than strictly needed for ordinary memory. Compilers use <code>XCHG</code> for <code>seq_cst</code> stores and <code>lock or $0,(%rsp)</code> for <code>seq_cst</code> fences (seen in Clang 21 output above). The JSR-133 cookbook notes "any lock-prefixed instruction can be used as a StoreLoad barrier".</li>
+<li><strong>Where to put the fence</strong>: C++ <code>seq_cst</code> mapping puts it on the store (<code>XCHG</code>) so loads stay plain <code>MOV</code>. Loads are far more common than stores, so that is the cheaper side.</li>
+</ul>
+<p>Alternatives to paying for the fence:</p>
+<ul>
+<li><strong>Asymmetric fences</strong>: the fast path skips the fence and the slow path forces the other thread to serialise. On Linux that's <code>membarrier()</code>, which hazard-pointer and RCU-style libraries use. Trades a cheap common case for an expensive rare one.</li>
+<li><strong>Avoid store-then-load-other-location</strong> entirely: use a single atomic read-modify-write (CAS on one word) instead of two flags.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv gated" id="c-breaks" data-id="breaks">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><path d="M14 70 L44 30 L74 70 L104 30 L134 70" class="s-bad" stroke-width="2.5" fill="none"/><rect x="60" y="76" width="40" height="14" rx="3" class="f-bad" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§9 · Where it breaks</div><h2>Acquire/release, volatile and SFENCE all fail to fix it</h2>
+<div class="guess" data-g="acqrel" data-kind="choice" data-ans="1"><p class="g-q"><span class="g-tag">Guess first</span> Does making Dekker's flag store a release and the flag load an acquire fix it on x86?</p><div class="g-opts"><button class="g-opt" type="button" data-k="0">Yes</button><button class="g-opt" type="button" data-k="1">No</button><button class="g-opt" type="button" data-k="2">Only on AMD</button></div><div class="g-reveal"><div><p class="g-verdict" aria-live="polite"></p><p><b>No.</b> Release/acquire compile to plain <code>MOV</code> on x86 and say nothing about a store followed by a load of a different location. You need <code>seq_cst</code> (XCHG) or a full fence.</p></div></div></div><button class="g-skip" type="button">Skip the guess, just show me</button><div class="brief"><p>Only a full fence or a locked instruction orders store→load. NT stores are weaker still. Speculative Store Bypass (CVE-2018-3639) leaks through the disambiguation predictor, and x86→ARM ports expose hidden ordering bugs.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-breaks">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-breaks"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><strong>Dekker / Peterson with plain variables.</strong> Both threads in the critical section. Needs a StoreLoad fence between "set my flag" and "read yours".</li>
+<li><strong>Acquire/release is not enough for SB.</strong> A release store followed by an acquire load to a different location may still reorder. This is the most common misconception among people who learned "x86 is strong, use acquire/release".</li>
+<li><strong><code>volatile</code> in C/C++ is not a fence.</strong> It stops compiler reordering of volatile accesses, but emits plain <code>MOV</code>s, so the hardware still reorders.</li>
+<li><strong><code>LFENCE</code> and <code>SFENCE</code> don't fix SB.</strong> In x86-TSO they're no-ops for ordinary memory; <code>LFENCE</code> is useful as a speculation barrier (Spectre), <code>SFENCE</code> for non-temporal stores.</li>
+<li><strong>Non-temporal stores (<code>MOVNT*</code>) and WC memory</strong> are weakly ordered even on x86; a publish via NT store needs <code>SFENCE</code> before the flag.</li>
+<li><strong>Speculative Store Bypass (CVE-2018-3639)</strong>: the disambiguation predictor lets a load transiently skip an older store to the same address, and the stale value leaks via cache timing. The architectural model is intact; the microarchitecture isn't.</li>
+<li><strong>Porting x86 → ARM.</strong> Code that "worked" relied on free load→load and store→store order. On ARM, message passing without acquire/release breaks. Emulators (Rosetta, FEX, Windows on Arm x86 emulation) must either add barriers or use a hardware TSO mode.</li>
+<li><strong>Fence cost under contention.</strong> Agner Fog: "A LOCK prefix typically costs more than a hundred clock cycles, even on single-processor systems." That figure is from older cores and contended cases; uops.info's isolated modern numbers are 17–18 cycles throughput for <code>XCHG</code>. Both are right for their conditions, so measure in context.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-wild" data-id="wild">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="26" width="28" height="48" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="48" y="26" width="28" height="48" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="82" y="26" width="28" height="48" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="116" y="26" width="28" height="48" rx="3" class="f-panel s-line" stroke-width="1.5"/><text x="28" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">gcc</text><text x="62" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">jvm</text><text x="96" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">linux</text><text x="130" y="86" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">arm</text></svg></div>
+<div class="card-body"><div class="kicker">§10 · In the wild</div><h2>XCHG in GCC/Clang, locked adds in HotSpot, smp_mb() in Linux</h2>
+<div class="brief"><p>Real toolchains avoid <code>MFENCE</code> and fence only where a store must be ordered before a later load. Apple Silicon runs x86 code in a hardware TSO mode; RISC-V offers Ztso.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-wild">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-wild"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><strong>GCC/Clang</strong>: <code>seq_cst</code> store → <code>XCHG</code>; <code>seq_cst</code> fence → <code>lock or</code> on a stack slot; acquire/release/relaxed → <code>MOV</code>. cppreference: on x86, <code>atomic_thread_fence</code> issues "no CPU instructions" except for <code>seq_cst</code>.</li>
+<li><strong>HotSpot JVM</strong>: volatile store = <code>MOV</code> + StoreLoad barrier, implemented as a locked add on the stack rather than <code>MFENCE</code>, following the cookbook's guidance that locked ops are preferable.</li>
+<li><strong>Linux</strong>: <code>smp_mb()</code> is the full barrier; <code>smp_store_mb()</code> "assigns the value to the variable and then inserts a full memory barrier after it" — the Dekker idiom used by wait/wake paths (set state, then check condition).</li>
+<li><strong>Apple Silicon + Rosetta 2</strong>: a per-thread hardware TSO mode, so translated x86 binaries keep x86 ordering. The hands-on below shows an x86 binary on an M4 behaving exactly like x86-TSO.</li>
+<li><strong>RISC-V Ztso</strong>: an ISA-level TSO option so x86-heavy software can be ported or translated without fences everywhere.</li>
+<li><strong>Kotlin, Java, C++ test suites</strong>: litmus runners (LitmusKt, jcstress) run SB/MP tests on real hardware to catch compiler mapping bugs.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Research edge</div>
+<article class="card rv" id="c-frontier" data-id="frontier">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><line x1="14" y1="60" x2="146" y2="60" class="s-line" stroke-width="2" /><circle cx="30" cy="60" r="6" class="f-mute"/><circle cx="60" cy="60" r="6" class="f-mute"/><circle cx="90" cy="60" r="6" class="f-mute"/><circle cx="120" cy="60" r="6" class="f-acc"/><circle cx="150" cy="60" r="6" class="f-acc"/><text x="14" y="86" class="t-mute" text-anchor="start" style="font:11px system-ui,sans-serif">2022</text><text x="146" y="86" class="t-mute" text-anchor="end" style="font:11px system-ui,sans-serif">2025</text></svg></div>
+<div class="card-body"><div class="kicker">§11 · Frontier</div><h2>x86-TSO is settled; the action moved to speculation and testing</h2>
+<div class="brief"><p>2022–25 work: speculative store-forwarding models (Cats vs. Spectre; Smith, TASE 2025), language litmus testing (LitmusKt, FSE 2025), a 2025 formalism survey, LLMs vs memory models.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-frontier">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-frontier"><div class="deep-inner"><div class="deep-content">
+<p>x86-TSO itself is settled: the 2009 model has held up and Intel's manuals were rewritten to match. Active work moved to (a) speculation-aware models, (b) testing compilers and languages against hardware models, (c) machine-checked architecture semantics, and (d) teaching and automating weak-memory reasoning. The 2024–26 output specifically on x86 store buffers is thin; these are the recent pieces found:</p>
+<ul>
+<li><strong>Su &amp; Colvin, "Weak Memory Model Formalisms: Introduction and Survey"</strong> — arXiv 2025, Concurrency and Computation: Practice and Experience 2026. Survey of operational, axiomatic and other formalisms using simplified x86 as the running example. <a href="https://arxiv.org/abs/2508.04115" target="_blank" rel="noopener">arXiv:2508.04115</a> (CC BY 4.0)</li>
+<li><strong>Smith, "Detecting speculative data flow vulnerabilities using weakest precondition reasoning"</strong> — TASE 2025. Weakest-precondition analysis for Spectre-STL (speculative store bypass) and Spectre-PSF, checked against prior litmus tests. <a href="https://arxiv.org/abs/2504.19128" target="_blank" rel="noopener">arXiv:2504.19128</a></li>
+<li><strong>Lochmelis et al., "LitmusKt: Concurrency Stress Testing for Kotlin"</strong> — FSE 2025 Demo. A litmus DSL run on Kotlin/Native and JVM; found compiler bugs since fixed. <a href="https://arxiv.org/abs/2501.07472" target="_blank" rel="noopener">arXiv:2501.07472</a></li>
+<li><strong>Jain &amp; Purandare, "Assessing LLMs in Comprehending and Verifying Concurrent Programs across Memory Models"</strong> — arXiv 2025. LLMs struggle with TSO/PSO verification on 25 litmus tests (small evaluation). <a href="https://arxiv.org/abs/2501.14326" target="_blank" rel="noopener">arXiv:2501.14326</a></li>
+<li><strong>Linux kernel memory model OOTA RFC</strong> (Jan 2025): proposes ruling out out-of-thin-air values by axiom in the kernel model. <a href="https://lkml.iu.edu/hypermail/linux/kernel/2501.1/01175.html" target="_blank" rel="noopener">LKML</a></li>
+<li>Anchor (2022): <strong>Ponce-de-León &amp; Kinder, "Cats vs. Spectre"</strong>, IEEE S&amp;P 2022: an axiomatic model of speculative store forwarding in the herd/cat framework. <a href="https://arxiv.org/abs/2108.13818" target="_blank" rel="noopener">arXiv:2108.13818</a></li>
+</ul>
+<p>Unverified leads: a Cambridge "Archsem" 2025 manuscript (mechanised Arm-A/RISC-V semantics, <a href="https://www.cl.cam.ac.uk/~pes20/Stuff/2025-archsem-paper.pdf" target="_blank" rel="noopener">PDF</a>), and an ACM TOPLAS paper on parametrised verification for eTSO (DOI 10.1145/3776680), whose details couldn't be confirmed.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-open" data-id="open">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><circle cx="80" cy="46" r="26" class="f-none s-mute" stroke-width="2" stroke-dasharray="5 4"/><text x="80" y="54" class="t-ink" text-anchor="middle" style="font:11px system-ui,sans-serif">?</text></svg></div>
+<div class="card-body"><div class="kicker">§11b · Open problems</div><h2>Out-of-thin-air and the meaning of &#x27;fence cost&#x27;</h2>
+<div class="brief"><p>C++ still can't cleanly forbid OOTA values; hardware litmus runs can't prove what a model allows; no agreed way to measure fence cost.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-open">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-open"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><strong>Out-of-thin-air in C++.</strong> The C++ standard only says implementations "should" not produce OOTA values; Boehm's <a href="https://wg21.link/P1217" target="_blank" rel="noopener">P1217</a> argues this was never meaningfully prohibited. Forbidding load→store reordering everywhere would fix it but costs ARM/POWER performance; the promising semantics (Lahav et al.) rule it out at the price of a complex model. Still open for C++.</li>
+<li><strong>Hardware runs as evidence.</strong> Litmus tests on real chips show only what the chip does, not everything the model allows, so they're weak evidence for compiler correctness (<a href="https://arxiv.org/abs/2310.12337" target="_blank" rel="noopener">arXiv:2310.12337</a>). That conflicts with common practice of validating models by hardware runs.</li>
+<li><strong>Speculation + memory models.</strong> Spectre-STL shows the architectural model isn't the whole security story. Axiomatic (Cats vs. Spectre) and weakest-precondition (Smith) approaches coexist without a reconciled standard.</li>
+<li><strong>Fence cost isn't a number.</strong> It depends on pending misses, contention and microarchitecture. There is no agreed benchmark, which makes "strong vs weak model" performance arguments hard to settle.</li>
+<li><strong>Translation layers.</strong> x86-on-ARM emulators either need hardware TSO (Apple) or must insert barriers conservatively; doing it minimally and soundly is an active engineering problem.</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-lineage" data-id="lineage">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><line x1="14" y1="50" x2="146" y2="50" class="s-line" stroke-width="2" /><circle cx="20" cy="50" r="5" class="f-acc2"/><circle cx="50" cy="50" r="5" class="f-acc2"/><circle cx="80" cy="50" r="5" class="f-acc2"/><circle cx="110" cy="50" r="5" class="f-acc2"/><circle cx="140" cy="50" r="5" class="f-acc2"/><text x="20" y="78" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">1979</text><text x="140" y="78" class="t-mute" text-anchor="middle" style="font:11px system-ui,sans-serif">2020</text></svg></div>
+<div class="card-body"><div class="kicker">§12 · Lineage</div><h2>Lamport 1979 → SPARC TSO → x86-TSO 2009 → Apple TSO mode</h2>
+<div class="brief"><p>From sequential consistency, through SPARC's formal TSO, Intel's informal "processor ordering", to Owens/Sarkar/Sewell's 2009 model, C++11, ARMv8's MCA revision, and Spectre v4.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-lineage">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-lineage"><div class="deep-inner"><div class="deep-content">
+<ul>
+<li><strong>1979</strong> Lamport defines sequential consistency.</li>
+<li><strong>1991–92</strong> SPARC v8 defines TSO and PSO formally; Sindhu et al.'s axioms.</li>
+<li><strong>1990s–2000s</strong> x86 "processor ordering" described informally in Intel/AMD manuals; ambiguous and partly wrong.</li>
+<li><strong>2007–08</strong> Intel's memory-ordering white paper and SDM rev-29 litmus examples (including Example 7-3).</li>
+<li><strong>2009</strong> Owens, Sarkar, Sewell: x86-TSO (TPHOLs), store-buffer machine ≡ axiomatic TSO; CACM 2010 version.</li>
+<li><strong>2011</strong> C++11 / C11 memory model; Batty et al. formalise it and the x86 mapping.</li>
+<li><strong>2017–18</strong> ARMv8 becomes other-multi-copy-atomic; Pulte et al. POPL 2018.</li>
+<li><strong>2018</strong> Speculative Store Bypass (Spectre v4).</li>
+<li><strong>2020</strong> Apple M1 ships a hardware TSO mode for Rosetta 2.</li>
+<li><strong>2022–25</strong> Speculation-aware models (Cats vs. Spectre, Smith 2025), language litmus testing (LitmusKt), surveys (Su &amp; Colvin).</li>
+</ul>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Practice &amp; self-test</div>
+<article class="card rv" id="c-hands" data-id="hands">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="16" width="132" height="70" rx="3" class="f-code s-line" stroke-width="1.5"/><text x="22" y="36" class="t-ink" text-anchor="start" style="font:11px system-ui,sans-serif">$ ./sb sb</text><text x="22" y="56" class="t-mute" text-anchor="start" style="font:11px system-ui,sans-serif">99.5% 0/0</text><rect x="22" y="64" width="8" height="12" rx="3" class="f-acc blink" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">§13 · Hands-on</div><h2>Run SB two million times on your own machine</h2>
+<div class="brief"><p>On an M4 Pro: <b>50.8%</b> of native arm64 runs and <b>99.5%</b> of x86-under-Rosetta runs ended 0/0; one fence made it 0.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-hands">Go deeper <span class="chev">▸</span> <small>2 min · 1 fig</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-hands"><div class="deep-inner"><div class="deep-content">
+<p><code>code/litmus.c</code> runs the SB test (and an MP test) two million times with two threads and counts forbidden-under-SC outcomes. x, y, and the result slots each sit on their own 128-byte line.</p>
+<pre><code class="language-bash">cc -O2 -pthread code/litmus.c -o sb                 # native
+cc -O2 -pthread -arch x86_64 code/litmus.c -o sb_x86   # Apple Silicon: x86 code under Rosetta (TSO mode)
+./sb sb 2000000; ./sb sb-fence 2000000; ./sb mp 2000000
+</code></pre>
+<p>Results on an Apple M4 Pro, measured while writing this dive:</p>
+<table>
+<thead>
+<tr>
+<th>Binary</th>
+<th>SB (no fence)</th>
+<th>SB + <code>seq_cst</code> fence</th>
+<th>MP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>native arm64</td>
+<td>1,015,973 / 2,000,000 (50.8%)</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>x86_64 under Rosetta (hardware TSO)</td>
+<td>1,989,118 / 2,000,000 (99.5%)</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>What to see:</p>
+<figure class="fig fig-own" id="fig-results"><div class="fig-svg" role="img" aria-label="Our SB/MP litmus runs on an Apple M4 Pro, native and as x86 code under Rosetta."><svg viewBox="0 0 730 262" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bar chart of litmus test results"><text x="20" y="28" class="t-ink" text-anchor="start" style="font:600 14px system-ui,sans-serif">Forbidden-under-SC outcomes, 2,000,000 runs each, Apple M4 Pro</text><text x="20" y="72" class="t-ink" text-anchor="start" style="font:400 13px system-ui,sans-serif">SB, arm64 native</text><rect x="260" y="56" width="400" height="24" rx="4" class="f-code s-line" stroke-width="1" /><rect x="260" y="56" width="203.2" height="24" rx="4" class="f-acc2 s-acc2" stroke-width="1" /><text x="670" y="73" class="t-ink" text-anchor="start" style="font:400 13px ui-monospace,monospace">50.8%</text><text x="20" y="118" class="t-ink" text-anchor="start" style="font:400 13px system-ui,sans-serif">SB, x86 under Rosetta (TSO)</text><rect x="260" y="102" width="400" height="24" rx="4" class="f-code s-line" stroke-width="1" /><rect x="260" y="102" width="398.0" height="24" rx="4" class="f-acc s-acc" stroke-width="1" /><text x="670" y="119" class="t-ink" text-anchor="start" style="font:400 13px ui-monospace,monospace">99.5%</text><text x="20" y="164" class="t-ink" text-anchor="start" style="font:400 13px system-ui,sans-serif">SB + seq_cst fence (both)</text><rect x="260" y="148" width="400" height="24" rx="4" class="f-code s-line" stroke-width="1" /><text x="670" y="165" class="t-ink" text-anchor="start" style="font:400 13px ui-monospace,monospace">0.0%</text><text x="20" y="210" class="t-ink" text-anchor="start" style="font:400 13px system-ui,sans-serif">MP (both)</text><rect x="260" y="194" width="400" height="24" rx="4" class="f-code s-line" stroke-width="1" /><text x="670" y="211" class="t-ink" text-anchor="start" style="font:400 13px ui-monospace,monospace">0.0%</text><text x="20" y="248" class="t-mute" text-anchor="start" style="font:400 12px system-ui,sans-serif">Measured while writing this dive with code/litmus.c; rates depend heavily on the harness.</text></svg></div><figcaption><b>Figure 5.</b> Our SB/MP litmus runs on an Apple M4 Pro, native and as x86 code under Rosetta.<span class="fig-cite">Original diagram</span></figcaption></figure>
+<ul>
+<li>SB's "impossible" 0/0 isn't rare: in a tight loop where both stores miss, it is the <em>common</em> case. Per-run rates depend heavily on the harness; an earlier run with x and y on one cache line gave 99.96% natively.</li>
+<li>One <code>seq_cst</code> fence drives it to zero on both models.</li>
+<li>MP stayed at 0 even natively. ARM <em>allows</em> it, but this harness on this core didn't show it; absence in a test isn't proof of a guarantee (see open problems).</li>
+</ul>
+<p>Extend it: compile with <code>-S -target x86_64-linux-gnu</code> and confirm the fence becomes <code>lock orl $0,-64(%rsp)</code>; replace the fence with <code>memory_order_release</code>/<code>acquire</code> and watch SB come back.</p>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-quiz" data-id="quiz">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><circle cx="80" cy="50" r="30" class="f-none s-line" stroke-width="6"/><path d="M80 20 A30 30 0 0 1 108 60" class="s-ok" stroke-width="6" fill="none"/></svg></div>
+<div class="card-body"><div class="kicker">§14 · Question ladder</div><h2>Test yourself</h2>
+<div class="brief"><p>18 questions from mechanism to open problems. Mark each ✓ or ✗.</p><p class="score" id="quiz-score"></p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-quiz">Go deeper <span class="chev">▸</span> <small>6 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-quiz"><div class="deep-inner"><div class="deep-content">
+<p class="mini">Answer in your head first, then reveal and mark yourself honestly. Marks are saved in this browser and feed the progress ring.</p><p><button class="btn" id="reveal-all" type="button" aria-pressed="false">Reveal all answers</button> <button class="btn" id="quiz-reset" type="button">Reset marks</button></p><div class="qgroup">Mechanism</div>
+<div class="q" data-i="0"><div class="qq">1. In the SB test, at the moment Core 0 reads y, where exactly is the value x=1?</div><div class="qa"><div><p>In Core 0's store buffer. The store has retired but hasn't drained to L1, typically because the RFO for line x hasn't completed. No other core can see it.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-mech">→ related card</a></div></div>
+<div class="q" data-i="1"><div class="qq">2. What does a load check first, and what happens if it finds a match?</div><div class="qa"><div><p>Its own store buffer, newest matching entry first. On a match it takes that value (store-to-load forwarding) and doesn't read memory. With no match it reads cache/memory.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-mech">→ related card</a></div></div>
+<div class="q" data-i="2"><div class="qq">3. Why must a fence wait for *all* buffered stores, not just ones to the address it cares about?</div><div class="qa"><div><p>The buffer is FIFO and the fence's promise is about all prior stores versus all later loads, across any addresses. Also, the hardware can't know which address another thread will look at.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-math">→ related card</a></div></div>
+<div class="q" data-i="3"><div class="qq">4. How does an x86 core keep loads in order while executing them out of order?</div><div class="qa"><div><p>Loads execute speculatively early; the core tracks the lines they read and, if another core invalidates one before the load retires, it flushes and replays (a memory-ordering machine clear). Architecturally loads appear in order.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-model">→ related card</a></div></div>
+<div class="qgroup">Why</div>
+<div class="q" data-i="4"><div class="qq">5. Why did hardware architects pick store→load as the one allowed reordering?</div><div class="qa"><div><p>Stores are the slow side (ownership misses), nothing in the same thread needs a store to be globally visible (only its value, which forwarding provides), and the common sync patterns, publish-then-flag and check-then-read, don't depend on W→R order.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="5"><div class="qq">6. Why do compilers put the <code>seq_cst</code> cost on the store (<code>XCHG</code>) rather than on the load?</div><div class="qa"><div><p>Loads outnumber stores, so one expensive instruction per seq_cst store and a plain MOV for every seq_cst load is cheaper overall. Either placement restores the store→load edge.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-knobs">→ related card</a></div></div>
+<div class="q" data-i="6"><div class="qq">7. Why is <code>lock or $0,(%rsp)</code> used as a fence instead of <code>MFENCE</code>?</div><div class="qa"><div><p>Any locked instruction drains the buffer and orders like a full barrier for ordinary memory. MFENCE additionally orders weakly-ordered memory types and is slower in isolation (uops.info: 33 vs ~18 cycles throughput on Skylake). The stack slot is private, so there's no contention.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-knobs">→ related card</a></div></div>
+<div class="qgroup">Counterfactual</div>
+<div class="q" data-i="7"><div class="qq">8. If store buffers drained out of order, which common pattern breaks first?</div><div class="qa"><div><p>Message passing: write data, then flag. A reader could see flag=1 and stale data. That's the PSO model.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="8"><div class="qq">9. If there were no store-to-load forwarding, what would single-threaded code see?</div><div class="qa"><div><p>A load after a store to the same address would return the old memory value until the buffer drained, unless the core stalled. Either correctness breaks or every such pair stalls.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="q" data-i="9"><div class="qq">10. If x86 allowed IRIW, what would change for programmers?</div><div class="qa"><div><p>Two readers could disagree on the order of two independent writes. Reasoning about "the" order of writes would stop working; algorithms that rely on a global write order (e.g., some consensus-style flags) would need fences on the reader side, as on POWER.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-why">→ related card</a></div></div>
+<div class="qgroup">Adversarial</div>
+<div class="q" data-i="10"><div class="qq">11. Write a Peterson lock trace on x86 where both threads enter.</div><div class="qa"><div><p>T0: flag0=1 (buffered); turn=1 (buffered); read flag1 → 0 from memory → enter. T1: flag1=1 (buffered); turn=0 (buffered); read flag0 → 0 → enter. Both in. Fix: a full fence after the stores, before the reads.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="q" data-i="11"><div class="qq">12. How does Speculative Store Bypass leak data without violating x86-TSO?</div><div class="qa"><div><p>The predictor lets a load run before an older store's address resolves. If they actually alias, the load transiently gets the old value; it's squashed and re-executed, so the architectural result is correct, but the transient value can be used to touch a cache line that leaks it via timing.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="q" data-i="12"><div class="qq">13. A colleague "fixes" Dekker with <code>SFENCE</code>. What happens?</div><div class="qa"><div><p>Nothing changes. SFENCE orders stores against stores (relevant for NT stores); it doesn't stop a later load from completing before the buffered store drains. Use MFENCE or a locked op.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="qgroup">Connection</div>
+<div class="q" data-i="13"><div class="qq">14. How does TSO relate to C++ <code>memory_order_seq_cst</code> vs <code>acq_rel</code>?</div><div class="qa"><div><p>acq/rel are free on x86 (plain MOV) because TSO already gives R→R, R→W and W→W. seq_cst adds the W→R edge, so seq_cst stores (or fences) cost a locked instruction.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-world">→ related card</a></div></div>
+<div class="q" data-i="14"><div class="qq">15. What breaks when x86 code is translated to ARM without a TSO mode?</div><div class="qa"><div><p>Everything that relied on free ordering: message passing without acquire/release, double-checked init, flag polling. Emulators must insert barriers on ordinary loads/stores, or run in a hardware TSO mode.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-breaks">→ related card</a></div></div>
+<div class="q" data-i="15"><div class="qq">16. How does Linux's <code>smp_store_mb()</code> connect to the wait/wake pattern?</div><div class="qa"><div><p>A waiter sets its state (store) then checks the condition (load); the waker sets the condition then checks the waiter state. That's SB; without a full barrier both can miss each other and the waiter sleeps forever. smp_store_mb() puts the full barrier after the store.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-wild">→ related card</a></div></div>
+<div class="qgroup">Open</div>
+<div class="q" data-i="16"><div class="qq">17. Can a language model rule out out-of-thin-air values without penalising ARM/POWER?</div><div class="qa"><div><p>Open. Forbidding load→store reordering is simple but costs performance on weak hardware; semantic approaches (promising semantics) exclude OOTA but are complex and haven't been adopted into C++.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-open">→ related card</a></div></div>
+<div class="q" data-i="17"><div class="qq">18. How should we measure the "cost of a fence" so model comparisons are fair?</div><div class="qa"><div><p>Open. Fence cost depends on buffer occupancy, pending misses, contention and core design. Isolated microbenchmarks (uops.info) and contended application traces give very different numbers.</p></div></div><div class="qrow"><button class="qbtn qshow" type="button" aria-expanded="false">Show answer</button><button class="qbtn y" type="button" aria-pressed="false">✓ Knew it</button><button class="qbtn n" type="button" aria-pressed="false">✗ Didn't</button><a class="sec mini" href="#c-open">→ related card</a></div></div>
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<div class="group rv">Further</div>
+<article class="card rv" id="c-next" data-id="next">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="14" y="34" width="34" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="64" y="34" width="34" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="114" y="34" width="34" height="30" rx="3" class="f-panel s-line" stroke-width="1.5"/><line x1="48" y1="49" x2="64" y2="49" class="s-mute" stroke-width="2" /><line x1="98" y1="49" x2="114" y2="49" class="s-mute" stroke-width="2" /></svg></div>
+<div class="card-body"><div class="kicker">§15 · Go deeper next</div><h2>Disambiguation, the C++ model, asymmetric fences</h2>
+<div class="brief"><p>Three adjacent dives that build on this one.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-next">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-next"><div class="deep-inner"><div class="deep-content">
+<ol>
+<li><strong>Memory disambiguation and store-to-load forwarding stalls</strong> — how the load/store queues predict aliasing, partial-overlap penalties, and Spectre v4.</li>
+<li><strong>The C++11 memory model and out-of-thin-air</strong> — release sequences, <code>seq_cst</code> total order, and the promising semantics.</li>
+<li><strong>Hazard pointers and membarrier()</strong> — the main real-world case where a StoreLoad fence is on the hot path, and how asymmetric fences remove it.</li>
+</ol>
+
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+<article class="card rv" id="c-sources" data-id="sources">
+<div class="card-head"><div class="card-vis" aria-hidden="true"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect x="30" y="20" width="90" height="56" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="36" y="26" width="90" height="56" rx="3" class="f-panel s-line" stroke-width="1.5"/><rect x="42" y="32" width="90" height="56" rx="3" class="f-panel s-line" stroke-width="1.5"/></svg></div>
+<div class="card-body"><div class="kicker">Sources</div><h2>Papers, docs, and measurements</h2>
+<div class="brief"><p>Primary sources first: the x86-TSO paper, Intel's rules, uops.info, kernel docs.</p></div>
+<div class="card-actions"><button class="deeper" type="button" aria-expanded="false" aria-controls="d-sources">Go deeper <span class="chev">▸</span> <small>1 min</small></button>
+<label class="got"><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span><span>Got it</span></label></div></div></div>
+<div class="deep" id="d-sources"><div class="deep-inner"><div class="deep-content">
+<p><strong>Papers</strong>
+- Owens, Sarkar, Sewell, "A Better x86 Memory Model: x86-TSO", TPHOLs 2009 — https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf · tech report https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-745.pdf · DOI https://doi.org/10.1007/978-3-642-03359-9_27
+- Sewell et al., "x86-TSO: a rigorous and usable programmer's model for x86 multiprocessors", CACM 2010 — https://dl.acm.org/doi/10.1145/1785414.1785443
+- Lamport, "How to Make a Multiprocessor Computer That Correctly Executes Multiprocess Programs", 1979 — https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/
+- Pulte et al., "Simplifying ARM Concurrency", POPL 2018 — https://research-repository.st-andrews.ac.uk/handle/10023/12179
+- Ponce-de-León &amp; Kinder, "Cats vs. Spectre", S&amp;P 2022 — https://arxiv.org/abs/2108.13818
+- Su &amp; Colvin, survey, 2025 — https://arxiv.org/abs/2508.04115
+- Smith, TASE 2025 — https://arxiv.org/abs/2504.19128
+- Lochmelis et al., LitmusKt, FSE 2025 — https://arxiv.org/abs/2501.07472
+- Jain &amp; Purandare, 2025 — https://arxiv.org/abs/2501.14326
+- Hardware litmus vs compilers — https://arxiv.org/abs/2310.12337
+- Boehm, P1217 — https://wg21.link/P1217</p>
+<p><strong>Code / docs</strong>
+- Linux memory-barriers.txt — https://raw.githubusercontent.com/torvalds/linux/master/Documentation/memory-barriers.txt
+- JSR-133 Cookbook — https://gee.cs.oswego.edu/dl/jmm/cookbook.html
+- C/C++11 mappings to processors — https://www.cl.cam.ac.uk/~pes20/cpp/cpp0xmappings.html
+- cppreference atomic_thread_fence — https://www.cppreference.com/c/atomic/atomic_thread_fence
+- uops.info MFENCE — https://www.uops.info/html-instr/MFENCE.html · XCHG — https://www.uops.info/html-instr/XCHG_M64_R64.html
+- Agner Fog instruction tables — https://www.agner.org/optimize/instruction_tables.pdf
+- herdtools7 — https://github.com/herd/herdtools7
+- Arm on LDAPR/RCpc — https://developer.arm.com/community/arm-community-blogs/b/tools-software-ides-blog/posts/enabling-rcpc-in-gcc-and-llvm
+- LKML OOTA RFC — https://lkml.iu.edu/hypermail/linux/kernel/2501.1/01175.html</p>
+<p><strong>Articles</strong>
+- WikiChip Skylake — https://en.wikichip.org/wiki/intel/microarchitectures/skylake%20(server)
+- Wikipedia Golden Cove — https://en.wikipedia.org/wiki/Golden_Cove
+- Just Software Solutions, Intel memory ordering and C++ — https://www.justsoftwaresolutions.co.uk/threading/intel-memory-ordering-and-c++-memory-model.html</p>
+<h3 id="figure-credits">Figure credits</h3><p class="mini">Reproduced figures are used under their open licenses, with changes limited to what is noted; original diagrams are redrawn, not copied.</p><ol class="credits"><li><a href="#fig-machine">Figure 2</a>: original diagram, adapted from <a href="https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf" target="_blank" rel="noopener">Owens, Sarkar, Sewell, &quot;A Better x86 Memory Model: x86-TSO&quot;, TPHOLs 2009</a>, §3.1.</li></ol>
+</div><div class="deep-foot"><button class="collapse" type="button">Collapse ▴</button></div></div></div>
+</article>
+</main>
+
+<script type="application/json" id="rh-data">{"slug": "2026-10-31-x86-tso-store-buffers", "cards": ["plain", "ctx", "world", "onel", "problem", "model", "mech", "math", "why", "knobs", "breaks", "wild", "frontier", "open", "lineage", "hands", "quiz", "next", "sources"], "questions": 18}</script>
+<script>
+/* rabbithole dive template runtime — cards, progress, quiz, motion. Shared by every dive page. */
+(function () {
+  var root = document.documentElement;
+  root.classList.add('js');
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (s, el) { return (el || document).querySelector(s); };
+  var $$ = function (s, el) { return [].slice.call((el || document).querySelectorAll(s)); };
+
+  // ---- storage (never required: page works without it) ----
+  function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  // ---- theme ----
+  var theme = load('rh:theme', null);
+  if (theme) root.setAttribute('data-theme', theme);
+  var tb = $('#theme');
+  if (tb) tb.onclick = function () {
+    var dark = root.getAttribute('data-theme') ? root.getAttribute('data-theme') === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches;
+    theme = dark ? 'light' : 'dark';
+    root.setAttribute('data-theme', theme); save('rh:theme', theme);
+  };
+
+  // ---- copy buttons ----
+  $$('pre').forEach(function (p) {
+    var c = p.querySelector('code'); if (!c) return;
+    var b = document.createElement('button'); b.className = 'copy'; b.type = 'button'; b.textContent = 'Copy';
+    b.onclick = function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(c.innerText) : Promise.reject())
+        .then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Select + copy'; });
+      setTimeout(function () { b.textContent = 'Copy'; }, 1400);
+    };
+    p.appendChild(b);
+  });
+
+  // ---- SVG stroke draw-in: normalise path length ----
+  $$('.draw').forEach(function (e) { e.setAttribute('pathLength', '1'); });
+
+  // ---- hero layers: stagger intro, parallax ----
+  var layers = $$('.hero-art .layer');
+  layers.forEach(function (g, i) { g.style.setProperty('--i', i); });
+  var bar = $('.topbar');
+  var ticking = false;
+  function onScroll() {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(function () {
+      var y = window.scrollY;
+      if (bar) bar.classList.toggle('scrolled', y > 40);
+      // parallax measured from the hero's own position (a cold open may sit above it)
+      var art = layers.length && layers[0].closest('.hero-art');
+      var rel = art ? Math.min(700, Math.max(0, -art.getBoundingClientRect().top)) : 0;
+      if (!reduce) layers.forEach(function (g) {
+        g.style.translate = '0 ' + (rel * (+g.getAttribute('data-depth') || 0)).toFixed(1) + 'px';
+      });
+      ticking = false;
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  var heroArt = $('.hero-art');
+  if (heroArt) requestAnimationFrame(function () { requestAnimationFrame(function () { heroArt.classList.add('in-view'); }); });
+
+  // ---- ASCII hero: scramble then resolve ----
+  var ascii = $('.hero-art .ascii-hero');
+  if (ascii && !reduce) {
+    var target = ascii.textContent, glyphs = '01#*+=-:.<>/\\|[]{}', t0 = performance.now();
+    (function frame(now) {
+      var k = Math.min(1, (now - t0) / 1400), out = '';
+      for (var i = 0; i < target.length; i++) {
+        var ch = target[i];
+        out += (ch === '\n' || ch === ' ' || Math.random() < k * 1.15) ? ch : glyphs[(Math.random() * glyphs.length) | 0];
+      }
+      ascii.textContent = out;
+      if (k < 1) requestAnimationFrame(frame); else ascii.textContent = target;
+    })(t0);
+  }
+
+  // ---- stat count-up ----
+  function countUp(el) {
+    var m = /^(\d+(?:\.\d+)?)(.*)$/.exec(el.textContent.trim());
+    if (!m || reduce) return;
+    if (el.dataset.counted) return; el.dataset.counted = 1;
+    var final = el.textContent, end = parseFloat(m[1]), dec = (m[1].split('.')[1] || '').length, rest = m[2], t0 = performance.now();
+    (function f() {
+      var k = Math.min(1, Math.max(0, (performance.now() - t0) / 900)), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = k < 1 ? (end * e).toFixed(dec) + rest : final;
+      if (k < 1) requestAnimationFrame(f);
+    })();
+    setTimeout(function () { el.textContent = final; }, 1200); // rAF can stall in background tabs
+  }
+
+  // ---- reveal on scroll ----
+  var cardsSeen = {};
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var t = e.target;
+        if (t.classList.contains('card')) t.classList.toggle('in-view', e.isIntersecting);
+        if (!e.isIntersecting) return;
+        if (t.classList.contains('rv') && !t.classList.contains('in')) {
+          t.classList.add('in');
+          if (t.classList.contains('stat')) countUp($('.v', t));
+        }
+        if (t.matches && t.matches('svg') ) t.classList.add('in-view');
+      });
+    }, { rootMargin: '0px 0px -8% 0px' });
+    $$('.rv, .card, .deep-content svg, .card-vis svg').forEach(function (e) { io.observe(e); });
+  } else {
+    $$('.rv').forEach(function (e) { e.classList.add('in'); });
+    $$('.card, svg').forEach(function (e) { e.classList.add('in-view'); });
+  }
+
+  // ---- figure lightbox ----
+  var figs = $$('.fig-zoom');
+  if (figs.length) {
+    var lb = document.createElement('div'); lb.className = 'lightbox'; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-modal', 'true');
+    lb.innerHTML = '<button type="button">Close ✕</button><img alt=""><p></p>';
+    document.body.appendChild(lb);
+    var lastFocus = null;
+    var close = function () { lb.classList.remove('on'); if (lastFocus) lastFocus.focus(); };
+    figs.forEach(function (b) {
+      b.onclick = function () {
+        var img = $('img', b), cap = b.parentNode.querySelector('figcaption');
+        $('img', lb).src = img.src; $('img', lb).alt = img.alt; $('p', lb).innerHTML = cap ? cap.innerHTML : '';
+        lastFocus = b; lb.classList.add('on'); $('button', lb).focus();
+      };
+    });
+    lb.onclick = function (e) { if (e.target === lb || e.target.tagName === 'BUTTON' || e.target.tagName === 'IMG') close(); };
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lb.classList.contains('on')) close(); });
+  }
+
+  // ---- cold open: lines arrive one at a time ----
+  $$('.cold-inner > *').filter(function (e) { return !/^(STYLE|SCRIPT)$/.test(e.tagName); }).forEach(function (e, i) { e.style.setProperty('--i', i); });
+
+  // ---- scrolly: the sticky figure shows the state of the step being read ----
+  $$('.scrolly').forEach(function (sc) {
+    var steps = $$('.step', sc), fig = $('.scrolly-fig', sc), cur = -1;
+    var els = $$('[data-in],[data-out],[data-hl]', fig).map(function (e) {
+      var hl = (e.getAttribute('data-hl') || '').split(/[\s,]+/).filter(Boolean).map(Number);
+      return { e: e, a: +e.getAttribute('data-in') || 0, b: +e.getAttribute('data-out') || Infinity, hl: hl };
+    });
+    steps.forEach(function (st, i) { if (!$('.n', st)) { var n = document.createElement('span'); n.className = 'n'; n.textContent = (i + 1) + ' / ' + steps.length; st.insertBefore(n, st.firstChild); } });
+    function show(k) {
+      if (k === cur) return; cur = k; var s = k + 1;
+      fig.setAttribute('data-step', s);
+      steps.forEach(function (st, i) { st.classList.toggle('on', i === k); });
+      els.forEach(function (o) {
+        o.e.classList.toggle('sv-off', !(s >= o.a && s < o.b));
+        o.e.classList.toggle('sv-hl', o.hl.indexOf(s) >= 0);
+      });
+    }
+    function pick() {
+      var line = innerHeight * (innerWidth <= 760 ? 0.72 : 0.55), k = 0;
+      steps.forEach(function (st, i) { if (st.getBoundingClientRect().top < line) k = i; });
+      show(k);
+    }
+    var t = false;
+    window.addEventListener('scroll', function () { if (t) return; t = true; requestAnimationFrame(function () { t = false; pick(); }); }, { passive: true });
+    window.addEventListener('resize', pick);
+    show(0);
+  });
+
+  // ---- page data + progress ----
+  var dataEl = $('#rh-data'); if (!dataEl) return;
+  var D = JSON.parse(dataEl.textContent);
+  var KEY = 'rh:p:' + D.slug;
+  var P = load(KEY, {}); P.got = P.got || {}; P.q = P.q || {}; P.g = P.g || {}; P.seen = P.seen || Date.now();
+  var cards = $$('article.card');
+  var qs = $$('.q[data-i]');
+  var guesses = $$('.guess[data-g]');
+
+  function status(gotN, yesN) {
+    var nc = cards.length, nq = qs.length;
+    if (gotN === nc && (nq === 0 || yesN / nq >= 0.8)) return 'understood';
+    if (gotN >= Math.ceil(nc / 2)) return 'skimmed';
+    return 'started';
+  }
+  function refresh() {
+    var gotN = cards.filter(function (c) { return P.got[c.dataset.id]; }).length;
+    var yesN = qs.filter(function (q) { return P.q[q.dataset.i] === 'y'; }).length;
+    var ansN = qs.filter(function (q) { return P.q[q.dataset.i]; }).length;
+    var pct = Math.round(100 * (gotN + yesN) / Math.max(1, cards.length + qs.length));
+    var st = status(gotN, yesN);
+    P.pct = pct; P.status = st; save(KEY, P);
+    var fg = $('.ring .r-fg'); if (fg) fg.style.strokeDashoffset = (1 - pct / 100).toFixed(3);
+    var rp = $('#ring-pct'); if (rp) rp.textContent = pct + '%';
+    $$('[data-status]').forEach(function (b) { b.dataset.s = st; b.textContent = st[0].toUpperCase() + st.slice(1); });
+    var sc = $('#quiz-score'); if (sc) sc.textContent = ansN ? (yesN + ' / ' + qs.length + ' known') : qs.length + ' questions';
+    $$('.dots a').forEach(function (a) { a.classList.toggle('got', !!P.got[a.dataset.id]); });
+    var gids = guesses.map(function (g) { return g.dataset.g; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    var gDone = gids.filter(function (g) { return P.g[g] && !P.g[g].skip; }), gOk = gDone.filter(function (g) { return P.g[g].ok; });
+    $$('.g-score').forEach(function (e) { e.hidden = !gDone.length; e.textContent = '· guesses: ' + gOk.length + ' / ' + gDone.length + ' right'; });
+  }
+
+  // ---- guess first: commit, then reveal ----
+  function fmt(v, u) { return (Math.round(v * 100) / 100) + u; }
+  guesses.forEach(function (g) {
+    var id = g.dataset.g, kind = g.dataset.kind, card = g.closest('article.card'), verdict = $('.g-verdict', g);
+    function finish(rec, animate) {
+      g.classList.add('done');
+      if (card) card.classList.remove('gated');
+      if (kind === 'choice') {
+        var ans = +g.dataset.ans;
+        $$('.g-opt', g).forEach(function (b) {
+          b.disabled = true; var k = +b.dataset.k;
+          if (k === ans) b.classList.add('right'); else if (k === rec.v) b.classList.add('pick');
+        });
+        verdict.textContent = rec.skip ? 'Answer:' : rec.ok ? 'Right.' : 'Not quite.';
+      } else {
+        var lo = +g.dataset.lo, hi = +g.dataset.hi, mn = +g.dataset.min, mx = +g.dataset.max, u = g.dataset.unit || '';
+        var pos = function (v) { return (100 * (v - mn) / (mx - mn)).toFixed(2) + '%'; };
+        var band = $('.g-band', g); band.style.left = pos(lo); band.style.width = 'calc(' + pos(hi) + ' - ' + pos(lo) + ')';
+        var you = $('.g-you', g);
+        if (rec.skip) { you.style.display = 'none'; verdict.textContent = 'Answer: ' + (lo === hi ? fmt(lo, u) : fmt(lo, u) + '–' + fmt(hi, u)) + '.'; }
+        else {
+          you.style.left = pos(rec.v);
+          var off = rec.v < lo ? lo - rec.v : rec.v > hi ? rec.v - hi : 0;
+          var truth = lo === hi ? fmt(lo, u) : fmt(lo, u) + '–' + fmt(hi, u);
+          verdict.textContent = 'You said ' + fmt(rec.v, u) + '. Real: ' + truth + '. ' +
+            (off === 0 ? 'Spot on.' : rec.ok ? 'Close.' : 'Off by ' + fmt(off, u) + (rec.v > hi ? ', too high.' : ', too low.'));
+          $('output', g).textContent = fmt(rec.v, u);
+        }
+      }
+      verdict.className = 'g-verdict' + (rec.skip ? '' : rec.ok ? ' ok' : ' no');
+      if (animate) document.dispatchEvent(new CustomEvent('rh:guess', { detail: { id: id, ok: rec.ok } }));
+    }
+    function commit(rec) { if (P.g[id]) return; P.g[id] = rec; finish(rec, true); refresh(); }
+    if (kind === 'choice') {
+      $$('.g-opt', g).forEach(function (b) { b.onclick = function () { var v = +b.dataset.k; commit({ v: v, ok: v === +g.dataset.ans }); }; });
+    } else {
+      var inp = $('input', g), out = $('output', g), u = g.dataset.unit || '';
+      inp.oninput = function () { out.textContent = fmt(+inp.value, u); };
+      $('.g-lock', g).onclick = function () {
+        var v = +inp.value, lo = +g.dataset.lo, hi = +g.dataset.hi, tol = +g.dataset.tol;
+        commit({ v: v, ok: v >= lo - tol && v <= hi + tol });
+      };
+    }
+    if (card) { var sk = $('.g-skip', card); if (sk) sk.onclick = function () { commit({ skip: 1, ok: false }); }; }
+    if (P.g[id]) finish(P.g[id], false); else if (card) card.classList.add('gated');
+  });
+
+  // ---- cards: expand / collapse / got-it ----
+  function setOpen(card, open, scroll) {
+    card.classList.toggle('open', open);
+    clearTimeout(card._st); card.classList.remove('settled');
+    if (open) card._st = setTimeout(function () { card.classList.add('settled'); }, 500);
+    var btn = $('.deeper', card), deep = $('.deep', card);
+    btn.setAttribute('aria-expanded', open);
+    if (open) deep.removeAttribute('inert'); else deep.setAttribute('inert', '');
+    if (!open && scroll) {
+      var top = card.getBoundingClientRect().top;
+      if (top < 0) card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+  cards.forEach(function (card) {
+    var id = card.dataset.id;
+    $('.deeper', card).onclick = function () { setOpen(card, !card.classList.contains('open'), true); };
+    var col = $('.collapse', card); if (col) col.onclick = function () { setOpen(card, false, true); };
+    var cb = $('.got input', card);
+    cb.checked = !!P.got[id];
+    cb.onchange = function () { if (cb.checked) P.got[id] = 1; else delete P.got[id]; refresh(); };
+    setOpen(card, card.hasAttribute('data-open'), false);
+  });
+
+  // expand-all ("deep mode")
+  var ea = $('#expand-all');
+  if (ea) {
+    var setAll = function (on) {
+      ea.setAttribute('aria-pressed', on); $('.lbl', ea).textContent = on ? 'Collapse all' : 'Expand all';
+      cards.forEach(function (c) { setOpen(c, on, false); }); save('rh:deep', on);
+    };
+    ea.onclick = function () { setAll(ea.getAttribute('aria-pressed') !== 'true'); };
+    if (load('rh:deep', false)) setAll(true);
+  }
+
+  // deep links: #c-<id> or #<anchor inside a card> opens it
+  function openFromHash() {
+    var h = decodeURIComponent(location.hash.slice(1)); if (!h) return;
+    var el = document.getElementById(h); if (!el) return;
+    var card = el.closest('article.card');
+    if (card && !card.classList.contains('open')) { setOpen(card, true, false); setTimeout(function () { el.scrollIntoView(); }, 480); }
+  }
+  window.addEventListener('hashchange', openFromHash); openFromHash();
+
+  // ---- quiz ----
+  qs.forEach(function (q) {
+    var i = q.dataset.i;
+    var show = $('.qshow', q), y = $('.qbtn.y', q), n = $('.qbtn.n', q);
+    function paint() {
+      var r = P.q[i] || '';
+      q.dataset.r = r; y.setAttribute('aria-pressed', r === 'y'); n.setAttribute('aria-pressed', r === 'n');
+    }
+    show.onclick = function () { var s = q.classList.toggle('show'); show.textContent = s ? 'Hide answer' : 'Show answer'; show.setAttribute('aria-expanded', s); };
+    y.onclick = function () { P.q[i] = P.q[i] === 'y' ? '' : 'y'; if (!P.q[i]) delete P.q[i]; paint(); refresh(); };
+    n.onclick = function () { P.q[i] = P.q[i] === 'n' ? '' : 'n'; if (!P.q[i]) delete P.q[i]; paint(); refresh(); };
+    paint();
+  });
+  var ra = $('#reveal-all');
+  if (ra) ra.onclick = function () {
+    var on = ra.getAttribute('aria-pressed') !== 'true'; ra.setAttribute('aria-pressed', on);
+    ra.textContent = on ? 'Hide all answers' : 'Reveal all answers';
+    qs.forEach(function (q) { q.classList.toggle('show', on); var s = $('.qshow', q); s.textContent = on ? 'Hide answer' : 'Show answer'; });
+  };
+  var rs = $('#quiz-reset');
+  if (rs) rs.onclick = function () { P.q = {}; qs.forEach(function (q) { q.dataset.r = ''; $$('.qbtn', q).forEach(function (b) { b.setAttribute('aria-pressed', false); }); }); refresh(); };
+
+  // ---- side dots: current card ----
+  var dots = $$('.dots a');
+  if (dots.length && 'IntersectionObserver' in window) {
+    var map = {}; dots.forEach(function (a) { map[a.dataset.id] = a; });
+    var dio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        dots.forEach(function (a) { a.classList.remove('on'); });
+        var a = map[e.target.dataset.id]; if (a) a.classList.add('on');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    cards.forEach(function (c) { dio.observe(c); });
+  }
+
+  refresh();
+})();
+
+</script>
+</body>
+</html>

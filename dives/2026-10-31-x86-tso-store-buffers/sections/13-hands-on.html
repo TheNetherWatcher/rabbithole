@@ -1,0 +1,38 @@
+<p><code>code/litmus.c</code> runs the SB test (and an MP test) two million times with two threads and counts forbidden-under-SC outcomes. x, y, and the result slots each sit on their own 128-byte line.</p>
+<pre><code class="language-bash">cc -O2 -pthread code/litmus.c -o sb                 # native
+cc -O2 -pthread -arch x86_64 code/litmus.c -o sb_x86   # Apple Silicon: x86 code under Rosetta (TSO mode)
+./sb sb 2000000; ./sb sb-fence 2000000; ./sb mp 2000000
+</code></pre>
+<p>Results on an Apple M4 Pro, measured while writing this dive:</p>
+<table>
+<thead>
+<tr>
+<th>Binary</th>
+<th>SB (no fence)</th>
+<th>SB + <code>seq_cst</code> fence</th>
+<th>MP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>native arm64</td>
+<td>1,015,973 / 2,000,000 (50.8%)</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>x86_64 under Rosetta (hardware TSO)</td>
+<td>1,989,118 / 2,000,000 (99.5%)</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>What to see:</p>
+<figure data-fig="results"></figure>
+<ul>
+<li>SB's "impossible" 0/0 isn't rare: in a tight loop where both stores miss, it is the <em>common</em> case. Per-run rates depend heavily on the harness; an earlier run with x and y on one cache line gave 99.96% natively.</li>
+<li>One <code>seq_cst</code> fence drives it to zero on both models.</li>
+<li>MP stayed at 0 even natively. ARM <em>allows</em> it, but this harness on this core didn't show it; absence in a test isn't proof of a guarantee (see open problems).</li>
+</ul>
+<p>Extend it: compile with <code>-S -target x86_64-linux-gnu</code> and confirm the fence becomes <code>lock orl $0,-64(%rsp)</code>; replace the fence with <code>memory_order_release</code>/<code>acquire</code> and watch SB come back.</p>

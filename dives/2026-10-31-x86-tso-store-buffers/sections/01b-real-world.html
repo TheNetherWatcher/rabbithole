@@ -1,0 +1,51 @@
+<p><strong>What it is, in one paragraph.</strong> x86-TSO ("total store order") is the memory model of every Intel and AMD x86 processor. It equals sequential consistency with one exception: a load may complete before an earlier store <em>to a different address</em> becomes visible to other cores. The physical cause is the per-core FIFO store buffer. Owens, Sarkar and Sewell formalised it in 2009 as an abstract machine with exactly that buffer, and proved it equivalent to an axiomatic TSO model in the style of SPARC v8. (<a href="https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf" target="_blank" rel="noopener">TPHOLs 2009 paper</a>)</p>
+<p><strong>Why it exists.</strong> A store that misses in L1 needs exclusive ownership of the line first. That takes tens of cycles from L2/L3 and hundreds from another socket or DRAM. Without a buffer, the core would stall on every such store. The buffer also has to exist for speculation anyway: a store can't touch the cache until it retires. Letting <em>retired</em> stores keep sitting in the buffer, while later loads proceed, is nearly free performance. The price is the one reordering TSO allows. Intel's own manual states it as: "Reads may be reordered with older writes to different locations but not with older writes to the same location." (Intel SDM rule as quoted in Owens et al. §2.3, principle P4.)</p>
+<p><strong>Where it's used.</strong></p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>Role the store-load rule plays there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every x86 CPU (Intel Skylake: 56 store-buffer entries; Golden Cove: 114)</td>
+<td>The hardware itself; buffer size bounds how many stores can be in flight (<a href="https://en.wikichip.org/wiki/intel/microarchitectures/skylake%20(server)" target="_blank" rel="noopener">WikiChip</a>, <a href="https://en.wikipedia.org/wiki/Golden_Cove" target="_blank" rel="noopener">Wikipedia: Golden Cove</a>)</td>
+</tr>
+<tr>
+<td>C/C++ compilers (GCC, Clang)</td>
+<td>Map C++11 atomics to x86: only <code>seq_cst</code> stores/fences emit a locked instruction, everything else is a plain <code>MOV</code></td>
+</tr>
+<tr>
+<td>JVM (HotSpot)</td>
+<td>A Java <code>volatile</code> store needs a StoreLoad barrier after it; on x86 that is a locked instruction or <code>MFENCE</code> (<a href="https://gee.cs.oswego.edu/dl/jmm/cookbook.html" target="_blank" rel="noopener">JSR-133 Cookbook</a>)</td>
+</tr>
+<tr>
+<td>Linux kernel</td>
+<td><code>smp_mb()</code> is the only barrier that orders a prior store against a later load; <code>smp_load_acquire</code>/<code>smp_store_release</code> don't (<a href="https://raw.githubusercontent.com/torvalds/linux/master/Documentation/memory-barriers.txt" target="_blank" rel="noopener">memory-barriers.txt</a>)</td>
+</tr>
+<tr>
+<td>Apple Rosetta 2</td>
+<td>Apple Silicon has a hardware TSO mode so translated x86 code keeps x86 ordering without a fence on every access (the hands-on below exploits this)</td>
+</tr>
+<tr>
+<td>RISC-V <code>Ztso</code></td>
+<td>Optional extension defining RVTSO as a delta from the weak RVWMO model, so x86-style code can be ported or emulated cheaply</td>
+</tr>
+<tr>
+<td>Lock-free libraries (hazard pointers, Dekker-style flags, seqlocks)</td>
+<td>Exactly the code that breaks if the StoreLoad fence is left out</td>
+</tr>
+</tbody>
+</table>
+<p><strong>How it's used.</strong> Practitioners never touch the store buffer directly. They pick a memory order and the compiler picks the instruction. What Clang 21 emits for the same C11 source (compiled during this dive):</p>
+<figure data-fig="codegen"></figure>
+<pre><code class="language-c">atomic_store(&amp;x, v);                                   // x86: xchg  %edi, x(%rip)     ARM: stlr w0,[x8]
+atomic_store_explicit(&amp;x, v, memory_order_release);    // x86: mov   %edi, x(%rip)     ARM: stlr w0,[x8]
+atomic_load(&amp;x);                                       // x86: mov   x(%rip), %eax     ARM: ldar w0,[x8]
+atomic_thread_fence(memory_order_seq_cst);             // x86: lock orl $0,-64(%rsp)   ARM: dmb ish
+</code></pre>
+<p>On x86 the <code>seq_cst</code> store is the only one that costs anything, because it's the only one that needs the StoreLoad order TSO doesn't give for free. The fence is a locked OR to a dead stack slot, not <code>MFENCE</code>.</p>
+<p><strong>When to use it / when not.</strong> Reach for a <code>seq_cst</code> store or full fence only when a thread writes one location and then must read a <em>different</em> location that another thread writes, and correctness depends on at least one of them seeing the other (Dekker, Peterson, hazard-pointer publish-then-recheck, "set flag then check if someone is sleeping"). For publish/consume patterns (write data, then flag; read flag, then data) release/acquire is enough and is free on x86. A sign you picked wrong: a lock-free algorithm that works on a single core and fails under load, or <code>seq_cst</code> everywhere with a hot <code>xchg</code> in the profile.</p>
+<p><strong>Who should care.</strong> Anyone writing lock-free code, synchronisation primitives, kernels, JIT/compiler backends, emulators (x86-on-ARM), or porting x86 code to ARM, where previously hidden ordering bugs appear.</p>

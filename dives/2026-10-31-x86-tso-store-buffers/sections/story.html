@@ -1,0 +1,93 @@
+<style>
+#story-fig .sf-cap{fill:var(--ink);font:700 17px var(--serif)}
+#story-fig .sf-id{fill:var(--mute);font:600 12px var(--mono)}
+#story-fig .sf-lab{fill:var(--ink);font:15px system-ui,sans-serif}
+#story-fig .sf-small{fill:var(--ink);font:14px system-ui,sans-serif}
+#story-fig .sf-stat{fill:var(--mute);font:italic 14px system-ui,sans-serif}
+#story-fig .sf-code{fill:var(--ink);font:14px var(--mono)}
+#story-fig .sf-cell{fill:var(--ink);font:700 15px var(--mono)}
+#story-fig .sf-big{fill:var(--ink);font:700 18px system-ui,sans-serif}
+#story-fig .sf-inv{fill:var(--bg);font:700 14px system-ui,sans-serif}
+#story-fig .sf-num{fill:var(--ink);font:700 28px var(--serif)}
+</style>
+<div class="scrolly">
+<div class="scrolly-fig"><svg id="story-fig" viewBox="0 0 480 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two cores with store buffers above shared memory, showing the store-buffering litmus test"><defs><marker id="st-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="f-mute"/></marker></defs><text x="20" y="28" class="sf-cap" text-anchor="start" data-in="1" data-out="2">Two cores, one shared memory</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="2" data-out="3">Writing straight to memory = waiting</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="3" data-out="4">Park the write in a buffer, keep going</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="4" data-out="5">A core reads its own parked writes</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="5" data-out="6">Both cores read before either write lands</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="6" data-out="7">0 and 0: impossible in program order</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="7" data-out="8">A fence: empty the buffer before reading</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="8" data-out="9">What a fence costs</text>
+<text x="20" y="28" class="sf-cap" text-anchor="start" data-in="9" data-out="10">x86-TSO in four numbers</text>
+<rect x="20" y="48" width="200" height="58" rx="8" class="f-panel s-line" stroke-width="1.5" data-hl="4 5 6"/>
+<text x="34" y="70" class="sf-lab" text-anchor="start">Core 0</text>
+<text x="34" y="94" class="sf-code" text-anchor="start">x = 1 ; r0 = y</text>
+<rect x="260" y="48" width="200" height="58" rx="8" class="f-panel s-line" stroke-width="1.5" data-hl="5 6"/>
+<text x="274" y="70" class="sf-lab" text-anchor="start">Core 1</text>
+<text x="274" y="94" class="sf-code" text-anchor="start">y = 1 ; r1 = x</text>
+<rect x="20" y="120" width="200" height="90" rx="8" class="f-hl s-warn" stroke-width="1.5" data-in="2" data-out="3"/>
+<text x="120" y="152" class="sf-big" text-anchor="middle" data-in="2" data-out="3">stalled</text>
+<text x="120" y="178" class="sf-lab" text-anchor="middle" data-in="2" data-out="3">~40–80 cycles for</text>
+<text x="120" y="198" class="sf-lab" text-anchor="middle" data-in="2" data-out="3">an L3 ownership miss</text>
+<text x="20" y="134" class="sf-id" text-anchor="start" data-in="3">store buffer 0</text>
+<rect x="20" y="140" width="200" height="48" rx="8" class="f-code s-line" stroke-width="1.5" data-in="3" data-hl="7"/>
+<text x="260" y="134" class="sf-id" text-anchor="start" data-in="5">store buffer 1</text>
+<rect x="260" y="140" width="200" height="48" rx="8" class="f-code s-line" stroke-width="1.5" data-in="5"/>
+<rect x="30" y="148" width="70" height="32" rx="5" class="f-hl s-warn" stroke-width="1.5" data-in="3" data-out="7"/>
+<text x="65" y="170" class="sf-cell" text-anchor="middle" data-in="3" data-out="7">x=1</text>
+<rect x="270" y="148" width="70" height="32" rx="5" class="f-hl s-warn" stroke-width="1.5" data-in="5" data-out="8"/>
+<text x="305" y="170" class="sf-cell" text-anchor="middle" data-in="5" data-out="8">y=1</text>
+<rect x="20" y="290" width="440" height="84" rx="8" class="f-plain s-ok" stroke-width="1.5"/>
+<text x="34" y="312" class="sf-lab" text-anchor="start">shared memory</text>
+<rect x="70" y="324" width="140" height="38" rx="6" class="f-panel s-line" stroke-width="1.5" data-hl="7"/>
+<text x="140" y="350" class="sf-cell" text-anchor="middle" data-out="7">x = 0</text>
+<text x="140" y="350" class="sf-cell" text-anchor="middle" data-in="7">x = 1</text>
+<rect x="270" y="324" width="140" height="38" rx="6" class="f-panel s-line" stroke-width="1.5"/>
+<text x="340" y="350" class="sf-cell" text-anchor="middle">y = 0</text>
+<path d="M100 164 C 160 150, 170 120, 160 108" class="s-acc2" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="4" data-out="5"/>
+<text x="170" y="136" class="sf-small" text-anchor="start" data-in="4" data-out="5">reads x → 1</text>
+<path d="M330 322 C 300 260, 200 220, 160 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="5" data-out="7"/>
+<path d="M150 322 C 180 260, 300 220, 360 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="5" data-out="7"/>
+<text x="120" y="250" class="sf-small" text-anchor="start" data-in="5" data-out="7">r0 = y = 0</text>
+<text x="300" y="250" class="sf-small" text-anchor="start" data-in="5" data-out="7">r1 = x = 0</text>
+<rect x="110" y="214" width="260" height="40" rx="8" class="f-bad s-bad" stroke-width="1.5" data-in="6" data-out="7"/>
+<text x="240" y="240" class="sf-inv" text-anchor="middle" data-in="6" data-out="7">both 0: both take the lock</text>
+<path d="M65 190 C 65 240, 120 280, 130 322" class="s-ok" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="7" data-out="8"/>
+<text x="80" y="230" class="sf-small" text-anchor="start" data-in="7" data-out="8">MFENCE: drain first</text>
+<path d="M140 322 C 200 260, 300 200, 360 108" class="s-acc" fill="none" stroke-width="2.5" marker-end="url(#st-ah)" data-in="7" data-out="8"/>
+<text x="270" y="250" class="sf-small" text-anchor="start" data-in="7" data-out="8">r1 = x = 1</text>
+<rect x="20" y="210" width="440" height="70" rx="8" class="f-bg s-line" stroke-width="1.5" data-in="8" data-out="9"/>
+<text x="34" y="234" class="sf-small" text-anchor="start" data-in="8" data-out="9">MFENCE  33 cycles (Skylake)</text>
+<rect x="250" y="224" width="199" height="12" rx="3" class="f-acc2" stroke-width="1.5" data-in="8" data-out="9"/>
+<text x="34" y="262" class="sf-small" text-anchor="start" data-in="8" data-out="9">XCHG     18 cycles</text>
+<rect x="250" y="252" width="108" height="12" rx="3" class="f-acc" stroke-width="1.5" data-in="8" data-out="9"/>
+<rect x="0" y="40" width="480" height="390" rx="0" class="f-bg" stroke-width="1.5" data-in="9" opacity=".97"/>
+<text x="30" y="100" class="sf-num" text-anchor="start" data-in="9">1 of 4</text>
+<text x="30" y="126" class="sf-lab" text-anchor="start" data-in="9">access pairs x86 may reorder: store→load</text>
+<text x="30" y="184" class="sf-num" text-anchor="start" data-in="9">56 → 114</text>
+<text x="30" y="210" class="sf-lab" text-anchor="start" data-in="9">store-buffer entries, Skylake → Golden Cove</text>
+<text x="30" y="268" class="sf-num" text-anchor="start" data-in="9">33 cyc</text>
+<text x="30" y="294" class="sf-lab" text-anchor="start" data-in="9">one MFENCE, isolated (uops.info)</text>
+<text x="30" y="352" class="sf-num" text-anchor="start" data-in="9">99.5%</text>
+<text x="30" y="378" class="sf-lab" text-anchor="start" data-in="9">SB runs ending 0/0, x86 code in our test</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="1" data-out="2">x = y = 0 to start</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="2" data-out="3">every store miss stalls the core</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="3" data-out="4">the store retired; memory still says x = 0</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="4" data-out="5">store-to-load forwarding: own writes are never missed</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="5" data-out="6">other cores can't see into a buffer</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="6" data-out="7">Dekker, Peterson: mutual exclusion broken</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="7" data-out="8">at least one core now sees a 1</text>
+<text x="240" y="410" class="sf-stat" text-anchor="middle" data-in="8" data-out="9">compilers use XCHG / lock or, not MFENCE</text></svg></div>
+<div class="scrolly-steps">
+<div class="step"><p class="dropcap">Two processor cores share one memory. Core 0 will set <b>x = 1</b> and then read <b>y</b>; Core 1 will set <b>y = 1</b> and then read <b>x</b>. Run those four steps in any order you like and at least one core reads a 1.</p></div>
+<div class="step"><p><b>The slow way.</b> Before a core may write a cache line it must own it. If another core has it, getting it takes tens of cycles from L3 and hundreds from DRAM. A core that waited for every write would spend much of its time stalled.</p></div>
+<div class="step"><p><b>The key idea.</b> Every x86 core puts finished writes in a private first-in, first-out <b>store buffer</b> and moves on. The buffer drains to memory in order, whenever the cache line arrives.</p></div>
+<div class="step"><p>The core itself is never fooled: a read checks its own buffer first and takes the newest matching write. That is <b>store-to-load forwarding</b>, and it keeps single-threaded code exactly correct.</p></div>
+<div class="step"><p><b>The catch.</b> Other cores can't see into the buffer. Core 1 parks y = 1 too. Each core then reads the other's variable from memory, where both are still 0.</p></div>
+<div class="step"><p>Both read <b>0</b>. No ordering of the program text produces that, which is why it's "forbidden" under sequential consistency. A Dekker or Peterson lock built from exactly these steps lets both threads in.</p></div>
+<div class="step"><p><b>The fix.</b> <code>MFENCE</code>, or any <code>LOCK</code>-prefixed instruction, makes a core wait until its buffer is empty before it reads. Whichever core fences second is now guaranteed to see the other's write.</p></div>
+<div class="step"><p><b>The price.</b> A fence waits for every pending write, so it costs more when stores are missing in cache. Isolated, uops.info measures <code>MFENCE</code> at 33 cycles on Skylake and <code>XCHG</code> at 18, so compilers emit <code>XCHG</code> for <code>seq_cst</code> stores and a locked <code>OR</code> for fences.</p></div>
+<div class="step"><p>That one rule (a later read may pass an earlier write to a different address) is the whole difference between x86-TSO and sequential consistency. Everything else stays ordered.</p></div>
+</div>
+</div>

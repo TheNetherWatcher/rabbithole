@@ -1,0 +1,17 @@
+<p><strong>Picture:</strong> each core has a private conveyor belt (FIFO) between itself and one shared memory. Writes go on the belt; the belt delivers them in order, whenever it likes. Reads first look at your own belt (newest matching entry wins), then at memory. A fence means "stop until your belt is empty." A locked instruction means "grab the global lock, empty your belt, do the read-modify-write directly on memory, empty again, release."</p>
+<p>That is exactly the x86-TSO abstract machine:</p>
+<figure data-fig="machine"></figure>
+<ul>
+<li>"p can write v to its write buffer for address a at any time."</li>
+<li>"p can read v from its write buffer for address a if p is not blocked and has v as the newest write to a in its buffer."</li>
+<li>"p can read v from memory at address a if p is not blocked, has no buffered writes to a, and the memory does contain v at a."</li>
+<li>"if p is not blocked, it can silently dequeue the oldest write from its write buffer to memory."</li>
+<li>"if p's write buffer is empty, it can execute an MFENCE."</li>
+</ul>
+<p><strong>Where the picture breaks.</strong></p>
+<ul>
+<li>Real hardware has no single shared memory: it has per-core caches with a coherence protocol. The model works because coherence makes the L1s behave like one memory once a store has left the buffer: x86 stores become visible to all other cores at once (multi-copy atomic for other cores).</li>
+<li>Loads in real cores are not executed in order. They run speculatively early; the core snoops invalidations and replays a load (a "memory-ordering machine clear") if its line was stolen before it retired. The model hides this; it shows up only as performance.</li>
+<li>The real buffer is finite (56 entries on Skylake). The model's buffer is unbounded; a full buffer just stalls the core.</li>
+<li>Non-temporal stores, write-combining memory and string ops are weaker than the model. Intel's rules list them as exceptions to "writes are not reordered with other writes."</li>
+</ul>

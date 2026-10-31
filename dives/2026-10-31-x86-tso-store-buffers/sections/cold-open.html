@@ -1,0 +1,20 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{margin:0 0 12px}
+.cv-row b{color:var(--ink)}
+.cv-bar{height:16px;border-radius:4px;background:var(--code);border:1px solid var(--line);margin:6px 0 2px;overflow:hidden}
+.cv-bar i{display:block;height:100%;width:0;background:var(--c);transition:width 1.2s var(--ease)}
+.js .guess.done ~ .cold-viz .cv-bar i{width:var(--w)}
+</style>
+<p class="cold-line">Two threads. Each sets its own flag to 1, then reads the other's.</p>
+<p class="cold-line sm">Whatever order those four steps run in, at least one thread must read a 1. That rule is how the oldest software locks work. We ran this <em>two million times</em> as x86 code. How often did <em>both</em> threads read 0?</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>x86 code (Apple M4, hardware TSO mode): 99.5% of runs.</b>
+    <div class="cv-bar"><i style="--w:99.5%;--c:var(--accent)"></i></div></div>
+  <div class="cv-row"><b>Same code with one fence per thread: 0 runs.</b>
+    <div class="cv-bar"><i style="--w:0%;--c:var(--ok)"></i></div></div>
+  <div class="cv-row">The cause: each write waits in a private <b>store buffer</b> while the read runs ahead.</div>
+</div>

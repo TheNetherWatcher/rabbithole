@@ -1,0 +1,13 @@
+<p>The core insight: <strong>store→load is the only reordering that buys a lot and breaks little.</strong></p>
+<ul>
+<li>It buys a lot because stores are the slow side (RFO, cache misses) and nothing in the same thread depends on a store finishing, only on its <em>value</em>, which forwarding provides.</li>
+<li>It breaks little because most synchronisation is "publish then flag" (store→store) and "check flag then read" (load→load). Both remain ordered on x86, so release/acquire costs nothing.</li>
+</ul>
+<p>Ablation:</p>
+<ul>
+<li><strong>Remove FIFO drain</strong> (let buffers drain out of order) → store→store reordering → you get PSO (SPARC partial store order). Message passing breaks: a reader sees the flag before the data.</li>
+<li><strong>Remove forwarding</strong> → a thread reads stale values of its own writes; every store then needs to drain before a later load to the same address: a huge stall.</li>
+<li><strong>Remove the single shared memory</strong> (let a store become visible to some cores before others) → IRIW ("independent reads of independent writes") can disagree on the order of two writes. POWER allows that; x86 doesn't.</li>
+<li><strong>Remove load→load ordering</strong> (ARM/POWER do) → message passing needs an acquire on the reader side.</li>
+<li><strong>Remove the buffer entirely</strong> → SC, at the cost of stalling on every store miss.</li>
+</ul>

@@ -1,0 +1,8 @@
+<ul>
+<li><strong>Sequential consistency (SC)</strong>: every thread's operations happen in program order, interleaved into one global order. Lamport, 1979. The model programmers assume by default. (<a href="https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/" target="_blank" rel="noopener">Lamport 1979</a>)</li>
+<li><strong>Memory model</strong>: the contract saying which values a load may return when several cores read and write shared memory.</li>
+<li><strong>Cache coherence (MESI)</strong>: keeps every cache's copy of one line consistent. A core must own a line exclusively (an RFO, "read for ownership") before it may write it. Coherence is per-address; ordering across <em>different</em> addresses is the memory model's job.</li>
+<li><strong>Out-of-order core</strong>: executes instructions as their inputs are ready, then <em>retires</em> them in program order. Stores cannot write the cache until retirement, because they might be on a mispredicted path.</li>
+<li><strong>Litmus test</strong>: a 2–4 thread snippet plus an outcome; the question is whether the model allows it. (<a href="https://github.com/herd/herdtools7" target="_blank" rel="noopener">herdtools7 / diy</a>)</li>
+<li><strong>Fence / barrier</strong>: an instruction that forbids some reordering across it (<code>MFENCE</code>, a <code>LOCK</code>-prefixed instruction, ARM <code>DMB</code>).</li>
+</ul>

@@ -1,0 +1,8 @@
+<ul>
+<li><strong>GCC/Clang</strong>: <code>seq_cst</code> store → <code>XCHG</code>; <code>seq_cst</code> fence → <code>lock or</code> on a stack slot; acquire/release/relaxed → <code>MOV</code>. cppreference: on x86, <code>atomic_thread_fence</code> issues "no CPU instructions" except for <code>seq_cst</code>.</li>
+<li><strong>HotSpot JVM</strong>: volatile store = <code>MOV</code> + StoreLoad barrier, implemented as a locked add on the stack rather than <code>MFENCE</code>, following the cookbook's guidance that locked ops are preferable.</li>
+<li><strong>Linux</strong>: <code>smp_mb()</code> is the full barrier; <code>smp_store_mb()</code> "assigns the value to the variable and then inserts a full memory barrier after it" — the Dekker idiom used by wait/wake paths (set state, then check condition).</li>
+<li><strong>Apple Silicon + Rosetta 2</strong>: a per-thread hardware TSO mode, so translated x86 binaries keep x86 ordering. The hands-on below shows an x86 binary on an M4 behaving exactly like x86-TSO.</li>
+<li><strong>RISC-V Ztso</strong>: an ISA-level TSO option so x86-heavy software can be ported or translated without fences everywhere.</li>
+<li><strong>Kotlin, Java, C++ test suites</strong>: litmus runners (LitmusKt, jcstress) run SB/MP tests on real hardware to catch compiler mapping bugs.</li>
+</ul>

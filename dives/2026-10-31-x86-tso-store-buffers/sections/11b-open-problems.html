@@ -1,0 +1,7 @@
+<ul>
+<li><strong>Out-of-thin-air in C++.</strong> The C++ standard only says implementations "should" not produce OOTA values; Boehm's <a href="https://wg21.link/P1217" target="_blank" rel="noopener">P1217</a> argues this was never meaningfully prohibited. Forbidding load→store reordering everywhere would fix it but costs ARM/POWER performance; the promising semantics (Lahav et al.) rule it out at the price of a complex model. Still open for C++.</li>
+<li><strong>Hardware runs as evidence.</strong> Litmus tests on real chips show only what the chip does, not everything the model allows, so they're weak evidence for compiler correctness (<a href="https://arxiv.org/abs/2310.12337" target="_blank" rel="noopener">arXiv:2310.12337</a>). That conflicts with common practice of validating models by hardware runs.</li>
+<li><strong>Speculation + memory models.</strong> Spectre-STL shows the architectural model isn't the whole security story. Axiomatic (Cats vs. Spectre) and weakest-precondition (Smith) approaches coexist without a reconciled standard.</li>
+<li><strong>Fence cost isn't a number.</strong> It depends on pending misses, contention and microarchitecture. There is no agreed benchmark, which makes "strong vs weak model" performance arguments hard to settle.</li>
+<li><strong>Translation layers.</strong> x86-on-ARM emulators either need hardware TSO (Apple) or must insert barriers conservatively; doing it minimally and soundly is an active engineering problem.</li>
+</ul>

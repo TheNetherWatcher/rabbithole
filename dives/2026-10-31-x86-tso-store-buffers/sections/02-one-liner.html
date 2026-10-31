@@ -1,0 +1,11 @@
+<blockquote class="pullq">
+<p>"x86 is strongly ordered; only stores can be reordered after loads."</p>
+</blockquote>
+<p>What it hides:</p>
+<ol>
+<li><strong>Which direction.</strong> It is a <em>later load</em> passing an <em>earlier store</em> to a different address (W→R). Store→store, load→load and load→store stay ordered.</li>
+<li><strong>Same address is different.</strong> A core always sees its own latest buffered store (store-to-load forwarding). So the reordering is invisible to single-threaded code.</li>
+<li><strong>Why fences cost tens of cycles.</strong> A fence or locked instruction must wait for the whole buffer to drain to L1, so its cost depends on how many store misses are pending.</li>
+<li><strong>Loads still execute out of order.</strong> The core <em>speculatively</em> runs loads early and replays them if another core invalidates the line before retirement. Load→load order is an illusion maintained in hardware.</li>
+<li><strong><code>LFENCE</code>/<code>SFENCE</code> don't help.</strong> For ordinary write-back memory they're no-ops in the model; only <code>MFENCE</code> or a <code>LOCK</code>ed instruction orders store-then-load.</li>
+</ol>

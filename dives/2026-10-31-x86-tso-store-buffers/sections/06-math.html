@@ -1,0 +1,21 @@
+<div class="pull"><b>33 cycles</b><span>MFENCE throughput on Skylake (uops.info), the price of putting the missing edge back</span></div>
+<p>A TSO execution is a set of memory events with two orders:</p>
+<ul>
+<li><code>&lt;p</code> <strong>program order</strong>: per thread, the order instructions appear.</li>
+<li><code>&lt;m</code> <strong>memory order</strong>: one total order over all events, the order they hit shared memory.</li>
+</ul>
+<p>SC demands <code>&lt;m</code> respect all of <code>&lt;p</code>. TSO (SPARC v8 style, which Owens et al. prove equivalent to the x86-TSO buffer machine) demands only:</p>
+<div class="eq">L₁ &lt;<sub>p</sub> L₂ ⇒ L₁ &lt;<sub>m</sub> L₂ &nbsp;&nbsp; L &lt;<sub>p</sub> S ⇒ L &lt;<sub>m</sub> S &nbsp;&nbsp; S₁ &lt;<sub>p</sub> S₂ ⇒ S₁ &lt;<sub>m</sub> S₂<br><small>→ in plain terms: load→load, load→store and store→store program order is kept globally. The fourth pair, store→load, is missing.</small></div>
+
+<p>Fences put the missing edge back:</p>
+<div class="eq">S &lt;<sub>p</sub> F &lt;<sub>p</sub> L ⇒ S &lt;<sub>m</sub> L<br><small>→ in plain terms: a store before an MFENCE (or locked op) hits memory before any load after it.</small></div>
+
+<p>And the value rule, which is where the store buffer lives:</p>
+<div class="eq">val(L) = val( max<sub>&lt;m</sub> { S : addr(S) = addr(L) ∧ (S &lt;<sub>m</sub> L ∨ S &lt;<sub>p</sub> L) } )<br><small>→ in plain terms: a load returns the latest store to its address that is either already in memory, or earlier in its own thread. The second option is store forwarding: your own pending store counts even if it is not in memory yet.</small></div>
+
+<p><strong>Why this form.</strong> Drop the <code>S &lt;p L</code> disjunct and a thread could read an older value than its own last write: single-threaded code would break. Add <code>S &lt;p L ⇒ S &lt;m L</code> and you're back at SC, which would forbid the buffer. The value rule's "or earlier in my own thread" is precisely what lets a store be in the buffer (not yet in <code>&lt;m</code>) yet visible to its own core.</p>
+<p><strong>Checking SB.</strong> Events: a = W x 1, b = R y, c = W y 1, d = R x, with a &lt;p b and c &lt;p d. For EAX = EBX = 0 we need b &lt;m c (b reads y before c writes it) and d &lt;m a. Under SC, a &lt;m b and c &lt;m d too, giving a &lt;m b &lt;m c &lt;m d &lt;m a: a cycle, so no total order exists. Under TSO the W→R edges a→b and c→d aren't required, so the order b, d, a, c (both reads first, then both writes) is a valid total order. With a fence, a &lt;m b and c &lt;m d come back and the cycle returns.</p>
+<p>Of the four (EAX, EBX) outcomes, SC allows 3 and TSO allows all 4.</p>
+<figure data-fig="cycle"></figure>
+<p><strong>How big must the buffer be?</strong> Little's law: entries in flight = store rate × time each spends in the buffer. At 1 store/cycle and ~50 cycles to drain a store that misses to L3, you need ~50 entries to never stall. Skylake has 56, Golden Cove 114. (This is a back-of-envelope sizing argument, not a vendor statement; real drain times vary a lot.)</p>
+<p><strong>Fence cost.</strong> A fence waits for the buffer to drain, so its latency ≈ time to retire every pending store: near-free with an empty buffer, hundreds of cycles behind a pending DRAM miss. uops.info's isolated measurements: <code>MFENCE</code> throughput 33 cycles on Skylake, 38 on Alder Lake-P, ~58 on Zen 4; <code>XCHG m64,r64</code> throughput 18 on Skylake and 17 on Alder Lake-P. (<a href="https://www.uops.info/html-instr/MFENCE.html" target="_blank" rel="noopener">MFENCE</a>, <a href="https://www.uops.info/html-instr/XCHG_M64_R64.html" target="_blank" rel="noopener">XCHG</a>)</p>

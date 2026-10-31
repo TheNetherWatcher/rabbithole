@@ -1,0 +1,12 @@
+<div class="pull"><b>0 / 0</b><span>both loads miss both stores: forbidden under SC, legal on every x86 chip</span></div>
+<p>Lamport's SC is the obvious contract, but enforcing it literally means a core can't let a load run until every earlier store is globally visible. A store miss costs an RFO: roughly 15–20 cycles to L2, 40–80 to L3, a few hundred to DRAM or a remote socket (typical ranges, not from one source). With one store every few instructions, stalling on each would cut throughput by large factors.</p>
+<p>So hardware gave every core a private FIFO store buffer: stores retire into it, drain to L1 in order, and later loads go ahead. This is invisible to a single thread (forwarding makes it read its own stores) and to most multi-threaded code. It breaks one family of algorithms: those that <strong>write my flag, then read yours</strong>.</p>
+<p>Intel's manual, as quoted in the x86-TSO paper (Example 7-3, "Loads May be Reordered with Older Stores"):</p>
+<pre><code>proc 0:  MOV [x] ← 1
+         MOV EAX ← [y]
+proc 1:  MOV [y] ← 1
+         MOV EBX ← [x]
+Allowed: EAX = 0 ∧ EBX = 0
+</code></pre>
+<p>Under SC, at least one store is first in the global order, so at least one load sees 1. Under TSO both loads can see 0: each store is still in its own buffer when the other core's load reads memory. Dekker's and Peterson's mutual-exclusion entry protocols are exactly this pattern, so on x86 both threads can enter the critical section.</p>
+<p>The second problem was documentary. Before 2008–09, Intel's and AMD's manuals described "processor ordering" in informal prose that was ambiguous, and in places too weak or contradicted by real hardware. That is what pushed Owens, Sarkar and Sewell to give x86 a precise model that matched both the vendors' litmus examples and observed behaviour.</p>

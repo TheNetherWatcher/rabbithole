@@ -1,0 +1,66 @@
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>W→R</th>
+<th>W→W</th>
+<th>R→R / R→W</th>
+<th>Multi-copy atomic</th>
+<th>Who</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SC</td>
+<td>ordered</td>
+<td>ordered</td>
+<td>ordered</td>
+<td>yes</td>
+<td>MIPS R10000 (with speculation), textbooks</td>
+</tr>
+<tr>
+<td>TSO</td>
+<td><strong>reorders</strong></td>
+<td>ordered</td>
+<td>ordered</td>
+<td>other-MCA</td>
+<td>x86, SPARC TSO, RISC-V Ztso, Apple TSO mode</td>
+</tr>
+<tr>
+<td>PSO</td>
+<td>reorders</td>
+<td><strong>reorders</strong></td>
+<td>ordered</td>
+<td>other-MCA</td>
+<td>SPARC PSO</td>
+</tr>
+<tr>
+<td>ARMv8 / RVWMO</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>other-MCA (since the 2017 ARMv8 revision)</td>
+<td>Arm, RISC-V</td>
+</tr>
+<tr>
+<td>POWER</td>
+<td>reorders</td>
+<td>reorders</td>
+<td>reorders</td>
+<td><strong>no</strong></td>
+<td>IBM POWER</td>
+</tr>
+</tbody>
+</table>
+<p>Knobs inside an x86 core:</p>
+<figure data-fig="matrix"></figure>
+<ul>
+<li><strong>Store buffer depth</strong> (42 → 56 → 114 entries over Broadwell → Skylake → Golden Cove): deeper hides longer misses and more bursty store streams, but a fence then has more to drain.</li>
+<li><strong>Which barrier</strong>: <code>MFENCE</code> also orders non-temporal and write-combining stores and <code>CLFLUSH</code>, so it is heavier than strictly needed for ordinary memory. Compilers use <code>XCHG</code> for <code>seq_cst</code> stores and <code>lock or $0,(%rsp)</code> for <code>seq_cst</code> fences (seen in Clang 21 output above). The JSR-133 cookbook notes "any lock-prefixed instruction can be used as a StoreLoad barrier".</li>
+<li><strong>Where to put the fence</strong>: C++ <code>seq_cst</code> mapping puts it on the store (<code>XCHG</code>) so loads stay plain <code>MOV</code>. Loads are far more common than stores, so that is the cheaper side.</li>
+</ul>
+<p>Alternatives to paying for the fence:</p>
+<ul>
+<li><strong>Asymmetric fences</strong>: the fast path skips the fence and the slow path forces the other thread to serialise. On Linux that's <code>membarrier()</code>, which hazard-pointer and RCU-style libraries use. Trades a cheap common case for an expensive rare one.</li>
+<li><strong>Avoid store-then-load-other-location</strong> entirely: use a single atomic read-modify-write (CAS on one word) instead of two flags.</li>
+</ul>

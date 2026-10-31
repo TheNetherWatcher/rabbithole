@@ -1,0 +1,10 @@
+<ul>
+<li><strong>Dekker / Peterson with plain variables.</strong> Both threads in the critical section. Needs a StoreLoad fence between "set my flag" and "read yours".</li>
+<li><strong>Acquire/release is not enough for SB.</strong> A release store followed by an acquire load to a different location may still reorder. This is the most common misconception among people who learned "x86 is strong, use acquire/release".</li>
+<li><strong><code>volatile</code> in C/C++ is not a fence.</strong> It stops compiler reordering of volatile accesses, but emits plain <code>MOV</code>s, so the hardware still reorders.</li>
+<li><strong><code>LFENCE</code> and <code>SFENCE</code> don't fix SB.</strong> In x86-TSO they're no-ops for ordinary memory; <code>LFENCE</code> is useful as a speculation barrier (Spectre), <code>SFENCE</code> for non-temporal stores.</li>
+<li><strong>Non-temporal stores (<code>MOVNT*</code>) and WC memory</strong> are weakly ordered even on x86; a publish via NT store needs <code>SFENCE</code> before the flag.</li>
+<li><strong>Speculative Store Bypass (CVE-2018-3639)</strong>: the disambiguation predictor lets a load transiently skip an older store to the same address, and the stale value leaks via cache timing. The architectural model is intact; the microarchitecture isn't.</li>
+<li><strong>Porting x86 → ARM.</strong> Code that "worked" relied on free load→load and store→store order. On ARM, message passing without acquire/release breaks. Emulators (Rosetta, FEX, Windows on Arm x86 emulation) must either add barriers or use a hardware TSO mode.</li>
+<li><strong>Fence cost under contention.</strong> Agner Fog: "A LOCK prefix typically costs more than a hundred clock cycles, even on single-processor systems." That figure is from older cores and contended cases; uops.info's isolated modern numbers are 17–18 cycles throughput for <code>XCHG</code>. Both are right for their conditions, so measure in context.</li>
+</ul>

@@ -1,0 +1,78 @@
+<style>
+#mech-svg .box{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+#mech-svg .sb{fill:var(--code);stroke:var(--line);stroke-width:1.5}
+#mech-svg .ent{fill:var(--hl);stroke:var(--warn);stroke-width:1.5}
+#mech-svg .mem{fill:var(--plain);stroke:var(--ok);stroke-width:1.5}
+#mech-svg .hot{stroke:var(--accent);stroke-width:3}
+#mech-svg .lab{fill:var(--mute);font:12px system-ui,sans-serif}
+#mech-svg .big{fill:var(--ink);font:700 15px ui-monospace,monospace}
+#mech-svg .val{fill:var(--ink);font:13px ui-monospace,monospace}
+#mech-svg .bad{fill:var(--bad);font:700 14px system-ui,sans-serif}
+#mech-svg .ok{fill:var(--ok);font:700 14px system-ui,sans-serif}
+#mech-svg .arr{stroke:var(--accent2);stroke-width:2;fill:none;marker-end:url(#mech-ah)}
+</style>
+<div class="widget" role="group" aria-label="SB litmus test step-through on the x86-TSO machine">
+<div class="ctl"><label><input type="checkbox" id="mech-fence"> put an MFENCE after each store</label></div>
+<svg id="mech-svg" viewBox="0 0 640 300" role="img" aria-label="Two cores with store buffers above a shared memory"></svg>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<script>
+(function(){
+  var svg=document.getElementById('mech-svg'),info=document.getElementById('mech-info'),num=document.getElementById('mech-n'),fence=document.getElementById('mech-fence');
+  // state: sb0, sb1 (arrays), mem {x,y}, eax, ebx, hot (which part to highlight), arrow (from,to), text
+  var NOF=[
+    {sb0:[],sb1:[],x:0,y:0,eax:'–',ebx:'–',t:'Start. x and y are 0 in memory. Core 0 will run <code>x=1; EAX=y</code>, Core 1 <code>y=1; EBX=x</code>.'},
+    {sb0:['x=1'],sb1:[],x:0,y:0,eax:'–',ebx:'–',hot:'sb0',t:'Core 0 stores x=1. It goes into Core 0\'s store buffer, not memory. The core moves on immediately.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'–',ebx:'–',hot:'sb1',t:'Core 1 stores y=1. Same thing: buffered, invisible to Core 0.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'0',ebx:'–',hot:'eax',ar:'y0',t:'Core 0 loads y. No y in its own buffer, so it reads memory: <b>y = 0</b>.'},
+    {sb0:['x=1'],sb1:['y=1'],x:0,y:0,eax:'0',ebx:'0',hot:'ebx',ar:'x1',t:'Core 1 loads x. No x in its buffer, memory says <b>x = 0</b>.'},
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'0',ebx:'0',hot:'memx',t:'Core 0\'s buffer drains: x=1 reaches memory. Too late, Core 1 already read x.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'0',hot:'memy',end:'bad',t:'Core 1\'s buffer drains. Final: <b>EAX=0, EBX=0</b>. No interleaving of the program text can produce this; TSO allows it.'}
+  ];
+  var FEN=[
+    NOF[0],NOF[1],NOF[2],
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'–',ebx:'–',hot:'memx',t:'Core 0 hits MFENCE: it may not load until its buffer is empty, so x=1 drains to memory first.'},
+    {sb0:[],sb1:['y=1'],x:1,y:0,eax:'0',ebx:'–',hot:'eax',ar:'y0',t:'Core 0 loads y = 0. Fine: Core 1\'s store is still buffered.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'–',hot:'memy',t:'Core 1 hits its MFENCE: y=1 drains.'},
+    {sb0:[],sb1:[],x:1,y:1,eax:'0',ebx:'1',hot:'ebx',ar:'x1',end:'ok',t:'Core 1 loads x and sees <b>1</b>. Whichever fence finishes second sees the other store, so 0/0 is gone.'}
+  ];
+  var i=0;
+  function seq(){return fence.checked?FEN:NOF;}
+  function sbBox(x,arr,hot){
+    var s='<rect x="'+x+'" y="96" width="200" height="40" rx="6" class="sb'+(hot?' hot':'')+'"/>';
+    arr.forEach(function(e,k){s+='<rect x="'+(x+8+k*64)+'" y="103" width="58" height="26" rx="4" class="ent"/><text x="'+(x+37+k*64)+'" y="121" text-anchor="middle" class="val">'+e+'</text>';});
+    if(!arr.length)s+='<text x="'+(x+100)+'" y="121" text-anchor="middle" class="lab">empty</text>';
+    return s;
+  }
+  function draw(){
+    var S=seq()[i],h=S.hot||'';
+    var s='<defs><marker id="mech-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--accent2)"/></marker></defs>';
+    s+='<rect x="40" y="14" width="200" height="56" rx="8" class="box"/><text x="52" y="34" class="lab">Core 0</text><text x="52" y="58" class="big'+'">EAX = '+S.eax+'</text>';
+    s+='<rect x="400" y="14" width="200" height="56" rx="8" class="box"/><text x="412" y="34" class="lab">Core 1</text><text x="412" y="58" class="big">EBX = '+S.ebx+'</text>';
+    if(h==='eax')s+='<rect x="40" y="14" width="200" height="56" rx="8" class="box hot" fill="none"/>';
+    if(h==='ebx')s+='<rect x="400" y="14" width="200" height="56" rx="8" class="box hot" fill="none"/>';
+    s+='<text x="40" y="90" class="lab">store buffer 0 (FIFO)</text>'+sbBox(40,S.sb0,h==='sb0');
+    s+='<text x="400" y="90" class="lab">store buffer 1 (FIFO)</text>'+sbBox(400,S.sb1,h==='sb1');
+    s+='<rect x="120" y="190" width="400" height="64" rx="8" class="mem"/><text x="132" y="208" class="lab">shared memory (L1s kept coherent)</text>';
+    s+='<rect x="170" y="216" width="120" height="30" rx="5" class="box'+(h==='memx'?' hot':'')+'"/><text x="230" y="236" text-anchor="middle" class="big">x = '+S.x+'</text>';
+    s+='<rect x="350" y="216" width="120" height="30" rx="5" class="box'+(h==='memy'?' hot':'')+'"/><text x="410" y="236" text-anchor="middle" class="big">y = '+S.y+'</text>';
+    if(S.ar==='y0')s+='<path d="M410 214 C 380 160, 260 150, 200 72" class="arr"/>';
+    if(S.ar==='x1')s+='<path d="M230 214 C 270 160, 400 150, 470 72" class="arr"/>';
+    if(S.end==='bad')s+='<text x="320" y="286" text-anchor="middle" class="bad">EAX=0 ∧ EBX=0: forbidden under SC</text>';
+    if(S.end==='ok')s+='<text x="320" y="286" text-anchor="middle" class="ok">fenced: at least one load sees 1</text>';
+    svg.innerHTML=s;
+    info.innerHTML=S.t; num.textContent='step '+(i+1)+' / '+seq().length;
+    document.getElementById('mech-prev').disabled=i===0;
+    document.getElementById('mech-next').disabled=i===seq().length-1;
+  }
+  document.getElementById('mech-prev').onclick=function(){if(i>0){i--;draw();}};
+  document.getElementById('mech-next').onclick=function(){if(i<seq().length-1){i++;draw();}};
+  fence.onchange=function(){i=0;draw();};
+  draw();
+})();
+</script>
