@@ -1,0 +1,30 @@
+<h3>Knobs the kernel exposes</h3>
+<table>
+<tr><th>Knob</th><th>Value</th><th>Tradeoff</th></tr>
+<tr><td><code>BPF_COMPLEXITY_LIMIT_INSNS</code></td><td>1,000,000 processed</td><td>Bounds load time (a worst-case load takes on the order of seconds). Raise it and a malicious loader can burn CPU inside a syscall; lower it and real programs fail.</td></tr>
+<tr><td><code>BPF_MAXINSNS</code></td><td>4,096 (unprivileged program length)</td><td>Keeps unprivileged verification cheap; privileged programs are limited only by complexity.</td></tr>
+<tr><td><code>BPF_COMPLEXITY_LIMIT_JMP_SEQ</code></td><td>8,192 pending branches</td><td>Caps memory for the DFS stack.</td></tr>
+<tr><td><code>BPF_COMPLEXITY_LIMIT_STATES</code></td><td>64 states per instruction (unprivileged)</td><td>Gives up early when pruning isn't converging instead of hoarding checkpoints.</td></tr>
+<tr><td><code>kernel.unprivileged_bpf_disabled</code></td><td>0 / 1 / 2</td><td>1 = off until reboot, 2 = off but admin can re-enable. Distros (e.g. Red Hat) default to off; upstream added a Kconfig default-off option in 2021.</td></tr>
+<tr><td><code>log_level</code> 1/2/4</td><td>failing path / every insn / stats</td><td>Level 2 logs on big programs run to megabytes; the log buffer size itself can make a load fail with ENOSPC.</td></tr>
+<tr><td>Spectre hardening</td><td>on for unprivileged</td><td>Masking (<code>sanitize_ptr_alu</code>) rejects some pointer patterns outright; a 2025 series by Luis Gerhorst instead inserts speculation barriers, trading rejections for 0–62% overhead on measured workloads.</td></tr>
+</table>
+
+<h3>Knobs the program author turns</h3>
+<ul>
+<li><b>Masking vs branching</b>: <code>idx &amp;= 63</code> gives the verifier a bound with no new path; <code>if (idx &gt; 63) return</code> adds a path but gives an exact non-power-of-two bound.</li>
+<li><b>Loop style</b>: unrolled (<code>#pragma unroll</code>, big code), bounded loop (verified per iteration), <code>bpf_loop</code> (verified once, callback overhead per iteration), open-coded iterator (verified to convergence, no callback).</li>
+<li><b>Splitting</b>: tail calls (<code>bpf_tail_call</code>) and BPF-to-BPF subprograms reset or isolate verification so each piece fits the budget; global (non-static) functions are verified once against their BTF signature instead of per call site.</li>
+<li><b>Hiding values from clang</b>: <code>barrier_var(x)</code> or inline asm to stop the compiler from rewriting a bounds check into a form the verifier can't follow (e.g. checking a copy in a different register).</li>
+</ul>
+
+<h3>Alternatives and why this design won (so far)</h3>
+<table>
+<tr><th>Approach</th><th>Example</th><th>Why not (in Linux)</th></tr>
+<tr><td>Runtime sandbox with bounds checks</td><td>Wasm, SFI</td><td>A check per access and a trap path; fine in user space, too slow and too complex for per-packet kernel hooks.</td></tr>
+<tr><td>Non-path-sensitive abstract interpretation with relational domains</td><td>PREVAIL (PLDI 2019), used by eBPF for Windows</td><td>More precise for loops (widening), polynomial time, but heavier per state; Linux kept its path-sensitive design and grew precision features instead.</td></tr>
+<tr><td>Safe language + small runtime, no verifier</td><td>Rex (ATC 2025), Rust</td><td>Moves trust to the Rust compiler and needs unsafe in its kernel crate; termination needs a runtime watchdog. Active research, not upstream.</td></tr>
+<tr><td>Proof-carrying code</td><td>BCF (SOSP 2025)</td><td>User space finds the proof, kernel checks it. Keeps the kernel checker small; needs a proof format and a checker in-kernel.</td></tr>
+<tr><td>Kernel modules</td><td>—</td><td>No safety at all; signed modules only establish who wrote it.</td></tr>
+</table>
+<p>The path-sensitive design won because it is simple to explain per instruction ("here is the state, here is why this access fails"), needs no loop invariants from the user, and was incrementally extensible. The price is that its precision features (precision tracking, liveness, iterator convergence) are all heuristics layered on to keep path explosion at bay.</p>

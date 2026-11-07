@@ -1,0 +1,39 @@
+<p>Two failure directions, with very different consequences: <b>false accept</b> (an unsafe program loads, a kernel exploit) and <b>false reject</b> (a safe program won't load, a developer-productivity tax).</p>
+
+<h3>False accepts: the CVE pattern</h3>
+<p>Almost every verifier exploit has the same shape: get the verifier to believe a scalar is in a small range while at runtime it's large, add it to a map-value pointer, read or write outside the map, overwrite a kernel structure. The "believe a small range" step is a soundness bug in one transfer function or one cross-domain sync rule.</p>
+<table>
+<tr><th>CVE</th><th>Year</th><th>Bug</th></tr>
+<tr><td>CVE-2020-8835</td><td>2020</td><td>32-bit bounds derived incorrectly for JMP32 ops; fixed for the signed case, the unsigned case survived into the next CVE.</td></tr>
+<tr><td>CVE-2021-3490</td><td>2021</td><td>ALU32 AND/OR/XOR didn't update 32-bit bounds when both operands' low 32 bits were known (introduced 5.7/5.10, fixed 5.13-rc4 by 049c4e13714e). Public LPE exploits.</td></tr>
+<tr><td>CVE-2021-31440</td><td>2021</td><td><code>__reg_combine_64_into_32()</code> derived 32-bit bounds from u64 bounds independently (ZDI, Manfred Paul). Used for root and a Kubernetes container escape.</td></tr>
+<tr><td>CVE-2021-4204</td><td>2022</td><td>Missing argument checks on ringbuf submit/discard helpers: not range math, a helper-contract hole.</td></tr>
+<tr><td>CVE-2022-23222</td><td>2022</td><td>Pointer arithmetic allowed on <code>*_OR_NULL</code> types: add an offset to a maybe-NULL pointer, the null check then "converts" a non-null bogus pointer.</td></tr>
+<tr><td>CVE-2023-2163</td><td>2023</td><td>Unsound path pruning: precision wasn't propagated correctly, so a state was pruned as "equivalent" when the pruned path actually reached an unsafe access (Google; fix 71b547f56124).</td></tr>
+<tr><td>CVE-2024-41003</td><td>2024</td><td>Branch refinement corrupted a temporary "fake" register used when comparing against a constant.</td></tr>
+</table>
+<p>The CVE-2021-31440 mechanism, step by step (from the <a href="https://www.zerodayinitiative.com/blog/2021/5/26/cve-2021-31440-an-incorrect-bounds-calculation-in-the-linux-kernel-ebpf-verifier" target="_blank" rel="noopener">ZDI write-up</a>):</p>
+<figure data-fig="cve"></figure>
+<p>Take a 64-bit register with umin = 1 and umax = 2<sup>32</sup>. The buggy rule looked at each bound separately: umin = 1 fits in 32 bits, so it became the 32-bit minimum; umax doesn't fit, so the 32-bit maximum became 2<sup>32</sup> − 1. The 32-bit view was therefore [1, 2<sup>32</sup> − 1]. But 2<sup>32</sup> has low 32 bits equal to 0, so the real 32-bit value can be 0, outside the claimed range. A 32-bit move then copies the bad 32-bit bounds into a fresh 64-bit register, and from there the attacker builds a scalar the verifier thinks is constant while it is not. One wrong boundary rule, full kernel read/write.</p>
+
+<h3>False accepts outside range math</h3>
+<ul>
+<li><b>Speculation</b>: the verifier proves architectural safety only. Spectre v1 against verified code was the original reason for pointer masking; Kirzner and Morrison (<a href="https://www.usenix.net/system/files/sec21-kirzner.pdf" target="_blank" rel="noopener">USENIX Security 2021</a>) showed "speculative type confusion", where a mispredicted branch makes verified code treat a scalar as a pointer, which bounds masking alone doesn't stop. Spectre-BHI (2022) used unprivileged eBPF as its main known gadget source.</li>
+<li><b>Trusted helpers and kfuncs</b>: the verifier checks call arguments against declared signatures; a wrong signature or a buggy helper is outside the proof.</li>
+<li><b>Model bugs in other verifiers too</b>: PREVAIL had CVE-2026-53671, where writes through a context-typed base register were modeled as no-ops (<a href="https://osv.dev/vulnerability/CVE-2026-53671" target="_blank" rel="noopener">OSV</a>).</li>
+</ul>
+
+<h3>False rejects</h3>
+<ul>
+<li><b>Compiler transformations</b>: clang rewrites <code>if (i &lt; n) a[i]</code> into a check on one register and an access through a copy; the verifier links copies with ids but not every pattern, so a correct check "doesn't count".</li>
+<li><b>Non-relational domains</b>: the verifier tracks each register alone. "i &lt; n and n ≤ 64" where n is a variable proves nothing about i unless the bound reaches i through a branch on i itself.</li>
+<li><b>Path explosion</b>: correct programs hit 1M processed instructions. Developers split programs or add artificial masks.</li>
+<li><b>Version drift</b>: a program accepted by kernel X rejected by kernel X−1 (missing precision feature) or X+1 (a soundness fix tightened a rule). Rex's authors catalogued such workarounds as the "language–verifier gap":</li>
+</ul>
+<figure data-fig="rexgap"></figure>
+
+<h3>Misconceptions</h3>
+<div class="callout mis"><b>"Verified means it can't crash the kernel."</b> It means the bytecode is safe relative to the verifier's model. Helpers, kfuncs, the JIT, and speculative paths are trusted or separately mitigated.</div>
+<div class="callout mis"><b>"Bounded loops are free now."</b> Each iteration is processed instructions against the 1M budget unless you use <code>bpf_loop</code> or an iterator.</div>
+<div class="callout mis"><b>"The error message tells you the bug."</b> It tells you where the proof failed, often far from where the information was lost. A 2026 study found 47% of reproduced rejections returned only <code>EINVAL</code> without a specific message and one error string mapped to up to 9 different root causes.</div>
+<div class="callout gotcha"><b>Unprivileged eBPF</b> is off by default on major distros, which removes most attackers' ability to reach verifier bugs, but anything with <code>CAP_BPF</code> (many observability agents and containers granted it) still can.</div>

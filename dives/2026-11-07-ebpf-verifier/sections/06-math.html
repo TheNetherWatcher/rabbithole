@@ -1,0 +1,49 @@
+<h3>1. A tnum is a set of numbers</h3>
+<p>A tnum is a pair (v, m) of 64-bit words with v &amp; m = 0. Bit i is known 1 if v<sub>i</sub> = 1, known 0 if v<sub>i</sub> = m<sub>i</sub> = 0, and unknown if m<sub>i</sub> = 1. The set it stands for (its concretization γ):</p>
+<div class="eq">γ(v, m) = { x ∈ [0, 2<sup>64</sup>) : x &amp; ~m = v }, &nbsp; |γ(v, m)| = 2<sup>popcount(m)</sup><small>→ in plain terms: fix the known bits, let the masked bits be anything. (0x0; 0x3f) is {0, 1, …, 63}; (0x4; 0x38) is {4, 12, 20, …, 60}, the numbers ≡ 4 mod 8 below 64.</small></div>
+<p>An abstract operation op<sup>#</sup> is <b>sound</b> if, for all a ∈ γ(A) and b ∈ γ(B), a op b ∈ γ(A op<sup>#</sup> B). The verifier only ever needs soundness; precision (a small result set) decides how many safe programs it accepts.</p>
+
+<h3>2. Deriving tnum_add (why it isn't just "OR the masks")</h3>
+<p>The tempting rule is result mask = m<sub>A</sub> | m<sub>B</sub>. It's wrong because unknown bits generate unknown carries that ripple into known bits. Take A = (0x0; 0x3f) = [0, 63] and B = (0x1; 0) = {1}. ORing masks says the result is (0x1; 0x3f), whose largest member is 63, but 63 + 1 = 64 = 0x40 sets bit 6. Unsound.</p>
+<p>The kernel's rule (<code>kernel/bpf/tnum.c</code>):</p>
+<div class="eq">sv = v<sub>A</sub> + v<sub>B</sub> &nbsp;&nbsp; sm = m<sub>A</sub> + m<sub>B</sub> &nbsp;&nbsp; Σ = sv + sm &nbsp;&nbsp; χ = Σ ⊕ sv<br>μ = χ | m<sub>A</sub> | m<sub>B</sub> &nbsp;&nbsp; result = (sv &amp; ~μ, μ)<small>→ in plain terms: sv is the smallest possible sum (all unknown bits 0), Σ is the largest (all unknown bits 1). Any bit where those two extremes differ must have been touched by a carry, so it's unknown, along with any bit that was unknown going in.</small></div>
+<p>Why does comparing just the two extremes catch every carry? Write any member as a = v<sub>A</sub> + a', b = v<sub>B</sub> + b' with a' ⊆ m<sub>A</sub>, b' ⊆ m<sub>B</sub> as bit sets. Then a + b = sv + (a' + b') with 0 ≤ a' + b' ≤ sm. Adding a number in [0, sm] to sv can only change bit positions at or below the highest bit where sv and sv + sm differ, because a carry chain that reaches beyond that position would need a larger addend. So every sum lies in the interval [sv, Σ], and every bit above the highest set bit of χ is the same across the whole sum set. The kernel goes further and leaves a lower bit known when it is in neither χ nor an input mask; showing that this finer rule never drops a reachable sum takes a bit-by-bit carry argument. Vishwanathan, Shachnai, Narayana and Nagarakatte proved it sound and maximally precise for all 64-bit inputs (CGO 2022, "Sound, Precise, and Fast Abstract Interpretation with Tristate Numbers"), the same group whose Agni tool later checked the whole range analysis (<a href="https://people.cs.rutgers.edu/~sn349/papers/agni-cav2023.pdf" target="_blank" rel="noopener">CAV 2023</a>).</p>
+<p>Worked: A = (0; 0x3f), B = (1; 0). sv = 1, sm = 0x3f, Σ = 0x40, χ = 0x41, μ = 0x41 | 0x3f = 0x7f, result (0; 0x7f) = [0, 127]. True answer: [1, 64]. Sound, loose by about 2×; the interval domain will tighten it (next).</p>
+<figure data-fig="tnumadd"></figure>
+
+<h3>3. Why two domains, and how they refine each other</h3>
+<p>Each scalar also carries intervals [umin, umax] (u64), [smin, smax] (s64) and the same pair for the low 32 bits. Each domain sees things the other can't:</p>
+<table>
+<tr><th>Fact</th><th>tnum</th><th>interval</th></tr>
+<tr><td>x ∈ [0, 1500] (after <code>if x &gt; 1500</code>)</td><td>(0; 0x7ff) = [0, 2047], loose</td><td>[0, 1500], exact</td></tr>
+<tr><td>x = y &amp; 0x3c (a multiple of 4)</td><td>(0; 0x3c), exact</td><td>[0, 60], loses alignment</td></tr>
+<tr><td>x = (y &amp; 0x3f) + 1</td><td>(0; 0x7f) = [0, 127]</td><td>[1, 64], exact</td></tr>
+</table>
+<p>Alignment matters because the verifier checks aligned access in strict mode and because pointer arithmetic on packets must stay within proven-good offsets. The product of the two domains is tightened by <code>reg_bounds_sync</code>:</p>
+<div class="eq">umin ← max(umin, v), &nbsp; umax ← min(umax, v | m), &nbsp; t ← t ⊓ tnum_range(umin, umax)<small>→ in plain terms: the smallest number with these known bits is v (all unknowns 0), the largest is v | m (all unknowns 1), so the interval can't be wider than that; and the interval's own bounds pin down any high bits that min and max share.</small></div>
+<p>tnum_range(lo, hi) keeps the bits above the highest bit where lo and hi differ and makes the rest unknown: with χ = lo ⊕ hi and δ = 2<sup>⌈log₂(χ+1)⌉</sup> − 1, it returns (lo &amp; ~δ, δ). On the [1, 64] example: χ = 65, δ = 127, so the tnum stays (0; 0x7f) while umax = 64 is what proves or fails the bounds check. The same sync also moves facts between signed and unsigned (if smin ≥ 0 then the signed range is also the unsigned range) and between 32 and 64 bits (if the upper 32 bits are known zero, the u32 range equals the u64 range). Each of those cross-domain transfers is a rule someone wrote by hand, which is why §9 is mostly about them.</p>
+
+<h3>4. Why the cost is paths, and what pruning buys</h3>
+<p>Let a program be k sequential "diamonds" (an <code>if</code> whose two arms rejoin) of b instructions each. Without pruning the verifier walks every path:</p>
+<div class="eq">processed ≈ b · (2<sup>1</sup> + 2<sup>2</sup> + … + 2<sup>k</sup>) ≈ b · 2<sup>k+1</sup><small>→ in plain terms: each diamond doubles the number of live paths, so the work doubles per <code>if</code>. With b = 10 and k = 17, that's already about 2.6 million, over the 1M limit.</small></div>
+<p>If the two arms leave states that compare equal at the join (say they only differ in an imprecise scalar), the second arrival is pruned and the cost becomes linear:</p>
+<div class="eq">processed ≈ 2b · k<small>→ in plain terms: each diamond is walked once per arm and the paths never multiply. 17 diamonds cost about 340 instructions instead of 2.6 million.</small></div>
+<p>Reality sits between: precise scalars that differ per arm (a length checked differently on two paths) defeat pruning and push you back toward 2<sup>k</sup>. That's the "program is too large / BPF program is too complex" rejection.</p>
+<div class="widget" role="group" aria-label="Path explosion calculator">
+<div class="ctl"><label for="math-k">diamonds k = <b id="math-kv">17</b></label><input type="range" id="math-k" min="1" max="30" value="17"></div>
+<div class="ctl"><label for="math-p">share of joins that prune = <b id="math-pv">0%</b></label><input type="range" id="math-p" min="0" max="100" value="0"></div>
+<p id="math-out" class="mini"></p>
+<div class="bar"><i id="math-bar"></i></div>
+</div>
+<script>
+(function(){
+var k=document.getElementById('math-k'),p=document.getElementById('math-p'),o=document.getElementById('math-out'),bar=document.getElementById('math-bar');
+function f(){var K=+k.value,P=+p.value/100,b=10,live=1,tot=0;
+for(var i=0;i<K;i++){live=live*2;tot+=live*b;live=Math.max(1,Math.round(live*(1-P)));}
+document.getElementById('math-kv').textContent=K;document.getElementById('math-pv').textContent=Math.round(P*100)+'%';
+var ok=tot<=1e6;o.innerHTML='≈ <b>'+tot.toLocaleString()+'</b> instructions processed (10 per arm) → '+(ok?'<span style="color:var(--ok)">under</span>':'<span style="color:var(--bad)">over</span>')+' the 1,000,000 limit';
+bar.style.width=Math.min(100,tot/1e6*100)+'%';bar.style.background=ok?'var(--ok)':'var(--bad)';}
+k.oninput=f;p.oninput=f;f();
+})();
+</script>
+<p class="mini">Toy model: at each join, the given share of live paths is pruned against a stored state. Real pruning depends on which registers are live and precise.</p>

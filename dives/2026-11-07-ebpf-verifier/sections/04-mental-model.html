@@ -1,0 +1,14 @@
+<p><b>The model: a pessimistic accountant walking a choose-your-own-adventure book.</b> Every register is a ledger entry that says not "this is 7" but "this is a number between 0 and 63 whose low bit is 0" or "this is a pointer 14 bytes into a packet that's known to be at least 14 bytes long". At every <code>if</code> the accountant photocopies the ledger, writes the branch's consequence into each copy ("in this copy, len ≤ 63"), and follows both stories. At every memory access they check the worst case in the ledger, not the likely case. At chapter starts they keep a stack of old ledgers that were already proven fine; if every entry of the current ledger lies <em>inside</em> the matching entry of an old one, they close the book on this path.</p>
+<pre><code>             if len &gt; 63
+            /           \
+   ledger A: len∈[64,∞)  ledger B: len∈[0,63]
+        drop               idx = len; read table[idx]   ✓ worst case 63 &lt; 64
+                                         │
+                       later prune point: ledger B ⊆ stored ledger? → stop</code></pre>
+<h3>Where the analogy breaks</h3>
+<ul>
+<li><b>The ledger is not one approximation, it is several stacked</b> (tnum, u64 range, s64 range, u32 range, s32 range), and they disagree until a sync step reconciles them. A human accountant writes one number range; the verifier's bugs live in the reconciliation.</li>
+<li><b>"Inside an old ledger" is not plain set inclusion.</b> Numbers that never fed a pointer or bounds decision are marked imprecise and treated as "anything", so two very different ledgers can count as equivalent. That is what makes pruning effective, and getting the "which numbers mattered" bookkeeping wrong produced CVE-2023-2163.</li>
+<li><b>The accountant never sees the real data</b>, but the CPU later executes speculatively down paths the ledger said were impossible. The ledger is right about architectural execution and silent about speculative execution, which is why there are separate Spectre mitigations.</li>
+<li><b>The accountant trusts the book's footnotes.</b> Helper and kfunc calls are summarized by declared signatures; if a helper's contract is wrong (CVE-2021-4204), the ledger is wrong while the walk is perfect.</li>
+</ul>

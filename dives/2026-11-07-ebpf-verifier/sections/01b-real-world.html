@@ -1,0 +1,42 @@
+<h3>What it is, in one paragraph</h3>
+<p>The eBPF verifier is the part of the Linux kernel that decides whether a user-supplied eBPF program may be loaded. It runs once, at load time, inside the <code>bpf(BPF_PROG_LOAD)</code> system call. It walks every execution path of the program, tracking what each register and stack slot could hold (a type such as "pointer into packet" or "plain number", plus bounds on the number), and refuses the program if any path could read uninitialized data, dereference memory outside an object, leak a kernel pointer to an unprivileged user, call a helper with the wrong arguments, or fail to terminate. Accepted programs are JIT-compiled and run with no runtime checks.</p>
+
+<h3>Why it exists</h3>
+<p>Before eBPF, extending the kernel meant a kernel module: native code with full privileges, where one bad pointer panics the machine and every module is trusted forever. Classic BPF (1992) was safe but tiny: no loops, two registers, packet filtering only. Alexei Starovoitov's 2014 eBPF posting (<a href="https://www.lkml.org/lkml/2014/7/18/137" target="_blank" rel="noopener">"bpf: add eBPF verifier"</a>) wanted a general-purpose instruction set fast enough to replace kernel code paths, which meant JIT-compiled native speed. The only way to give native speed and kernel safety together is to prove safety <em>before</em> running. The verifier is that proof engine. What it costs not to have it: either back to modules (crash risk, no upgrades without reboots for many teams) or a runtime sandbox with per-access checks, which networking at 10–100 Gb/s can't afford.</p>
+
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Cilium</b><span>Kubernetes networking and kube-proxy replacement; its docs note it "is regularly adjusting to satisfy the verifier's requirements" (<a href="https://isovalent.com/blog/post/ebpf-yes-its-turing-complete/" target="_blank" rel="noopener">Isovalent</a>).</span></div>
+<div class="gc"><b>Meta Katran</b><span>XDP layer-4 load balancer in front of Meta's services; every packet goes through a verified program at the driver.</span></div>
+<div class="gc"><b>Cloudflare</b><span>XDP-based DDoS mitigation drops attack packets before the network stack sees them.</span></div>
+<div class="gc"><b>Falco, Tetragon</b><span>Runtime security: syscall and LSM tracing. Falco's issue tracker is full of verifier-log debugging (e.g. <a href="https://github.com/falcosecurity/libs/issues/1850" target="_blank" rel="noopener">#1850</a>).</span></div>
+<div class="gc"><b>bpftrace / BCC</b><span>Ad-hoc tracing: one-liners compile to eBPF and must pass the verifier on every host kernel.</span></div>
+<div class="gc"><b>sched_ext (Linux 6.12)</b><span>CPU schedulers written as BPF programs; the verifier is what makes loading a scheduler at runtime acceptable.</span></div>
+<div class="gc"><b>Android</b><span>Per-app network traffic accounting and firewalling run as eBPF programs loaded at boot.</span></div>
+<div class="gc"><b>systemd</b><span>cgroup device and IP firewall policies are compiled to cgroup BPF programs.</span></div>
+</div>
+
+<h3>How it's used</h3>
+<p>Nobody calls the verifier directly; it runs inside program load. With libbpf's generated skeleton:</p>
+<pre><code>struct minimal_bpf *skel = minimal_bpf__open();   // parse the ELF object
+int err = minimal_bpf__load(skel);                 // bpf(BPF_PROG_LOAD) → verifier runs here
+if (err) { /* rejected: read the verifier log */ }
+minimal_bpf__attach(skel);                         // only verified programs reach a hook</code></pre>
+<p>(<a href="https://github.com/libbpf/libbpf-bootstrap/blob/master/examples/c/minimal.c" target="_blank" rel="noopener">libbpf-bootstrap minimal.c</a>.) The raw syscall takes <code>log_level</code>, <code>log_buf</code> and <code>log_size</code>; level 1 prints the failing path, level 2 every instruction's register state. <code>bpftool prog load prog.o /sys/fs/bpf/p</code> does the same from a shell, and the kernel's <code>veristat</code> tool reports instructions processed and states per program, which is how teams track how close they are to the limit. A rejection ends with a statistics line like this one from Falco:</p>
+<pre><code>cannot access ptr member ops with moff 0 in struct bpf_map with off 0 size 4
+processed 10 insns (limit 1000000) max_states_per_insn 0 total_states 1 peak_states 1 mark_read 1</code></pre>
+
+<h3>When to use it, when not to</h3>
+<div class="two">
+<div class="use"><b>Use eBPF (and live with the verifier) when</b><ul><li>you need per-packet or per-event logic in the kernel at native speed;</li><li>you need to load and update logic without rebooting or shipping a module;</li><li>the logic is bounded: parse, look up, count, decide.</li></ul></div>
+<div class="skip"><b>Don't, when</b><ul><li>the logic needs unbounded loops, recursion, or large dynamic allocation;</li><li>you'd spend more time restructuring code to satisfy the verifier than the feature is worth (Rex's authors document this "language–verifier gap");</li><li>it can live in user space (Wasm, a sidecar) without a latency problem.</li></ul></div>
+</div>
+<p class="mini">Sign you picked wrong: your team keeps adding <code>&amp; MASK</code>, <code>#pragma unroll</code>, <code>barrier_var()</code> or inline asm only to make the verifier happy, and the program breaks on each new clang or kernel version.</p>
+
+<h3>Who should care</h3>
+<ul>
+<li><b>Platform / networking engineers</b> writing XDP, tc or cgroup programs, who hit rejections daily.</li>
+<li><b>Observability and security tooling authors</b> (Falco, Tetragon, bpftrace) who ship one binary to many kernel versions with different verifier behaviour.</li>
+<li><b>Kernel security teams</b>: verifier soundness bugs have been repeatedly turned into local privilege escalation and container escape.</li>
+<li><b>PL and verification researchers</b>: it is the most widely deployed abstract interpreter guarding a security boundary.</li>
+</ul>

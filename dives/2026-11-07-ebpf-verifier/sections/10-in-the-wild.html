@@ -1,0 +1,15 @@
+<div class="grid">
+<div class="gc"><b>Linux kernel verifier</b><span>The reference. Path-sensitive, non-relational (per-register tnum + intervals), pruning with precision and liveness. ~24k lines in <code>verifier.c</code> plus <code>states.c</code>, <code>liveness.c</code>, <code>tnum.c</code>; 265 / 203 / 186 commits touched <code>verifier.c</code> in 2023 / 2024 / 2025 (GitHub API, path-filtered).</span></div>
+<div class="gc"><b>PREVAIL (eBPF for Windows)</b><span>Deviates by design: an abstract interpreter with joins and widening over a relational Zone domain (constraints like x − y ≤ c), so loops get invariants instead of unrolling. Runs in user space as part of the Windows eBPF toolchain.</span></div>
+<div class="gc"><b>Cilium</b><span>Ships huge programs (datapath for policy, NAT, load balancing) and runs a verifier-complexity CI across kernel versions; templates are compiled per endpoint so constants fold and branches disappear before verification.</span></div>
+<div class="gc"><b>libbpf / CO-RE</b><span>Relocates struct field offsets to the running kernel's BTF before load, so one object verifies on many kernels; the verifier then checks BTF-typed pointers (<code>PTR_TO_BTF_ID</code>) by field type.</span></div>
+<div class="gc"><b>sched_ext</b><span>Leans on newer verifier features: kfuncs, open-coded iterators, arena memory, and the verifier's reference tracking to ensure tasks dispatched are tasks owned.</span></div>
+<div class="gc"><b>uBPF / rbpf</b><span>User-space eBPF VMs (used by DPDK-style and blockchain runtimes); most use a much simpler verifier or none, plus runtime checks, since they control the VM.</span></div>
+</div>
+<h3>How the real verifier deviates from the textbook version</h3>
+<ul>
+<li><b>No joins, ever.</b> Textbook abstract interpretation merges states at control-flow joins and widens at loops. The Linux verifier forks at every branch and relies on pruning instead; loops "converge" only via state equivalence.</li>
+<li><b>Precision is lazy and backward.</b> Scalars start imprecise and are made precise on demand by backtracking (<code>mark_chain_precision</code>), an unusual demand-driven twist on forward analysis.</li>
+<li><b>Lots of special cases.</b> Packet pointer vs packet_end comparisons, map-value-or-null id tracking, register id linking (copies share bounds after a check), spill/fill tracking of scalars on the stack, sub-register zero-extension. Each was added because real compiled programs needed it.</li>
+<li><b>The verifier also rewrites code.</b> After verification it patches instructions: inlines some helpers, converts context accesses to real struct offsets, inserts zero-extensions and Spectre masks. So the program that runs is not byte-for-byte the program that was checked; that rewriting is trusted too.</li>
+</ul>

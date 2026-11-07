@@ -1,0 +1,472 @@
+{
+ "meta": {
+  "title": "eBPF verifier: abstract interpretation over register types and tnum/range bounds, state pruning, bounded loops, and the CVE bug class",
+  "short": "eBPF verifier",
+  "subject": "Computer science",
+  "domain": "OS/kernels",
+  "topic": "eBPF verifier",
+  "depth": "hard",
+  "date": "2026-11-07"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 9 scrolls",
+  "title": "How Linux proves a program safe without running it"
+ },
+ "tldr": "Before an eBPF program runs in the kernel, the verifier <b>walks every path</b> tracking each register as a type plus a bit pattern and ranges. It rejects any path that could go out of bounds, and only finishes within its <b>1,000,000-instruction</b> budget because it <b>prunes</b> paths whose state is contained in one already proven safe.",
+ "why": "<b>Why it matters:</b> it is the only thing between user-supplied code and kernel memory in Cilium, Falco, Katran and sched_ext, and every soundness bug in it has been a potential root exploit.",
+ "stats": [
+  {
+   "v": "1M",
+   "l": "processed-instruction budget per load"
+  },
+  {
+   "v": "4096",
+   "l": "max instructions, unprivileged program"
+  },
+  {
+   "v": "47%",
+   "l": "of studied rejections: only EINVAL"
+  },
+  {
+   "v": "4.5×",
+   "l": "smaller trusted base with AEE (2025)"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "group": "Plain English",
+   "tone": "plain",
+   "kicker": "In everyday words",
+   "title": "An inspector reads every robot's manual before it enters the airport",
+   "visual": "img/plain.svg",
+   "file": "sections/00-plain.html",
+   "brief": "<p>Before a program runs inside Linux, a checker follows <b>every possible path</b> through it using rough notes (\"this number is 0 to 63\") instead of real data. If any path could touch memory it shouldn't, or never stop, the program is refused. An off-by-one that only 1 input in 256 triggers is still refused.</p>"
+  },
+  {
+   "id": "ctx",
+   "group": "Context",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "file": "sections/01-context.html",
+   "brief": "<ul><li><b>eBPF</b>: 11 registers, 512-byte stack, 8-byte instructions, compiled from C by clang.</li><li><b>Hooks, maps, helpers</b>: where programs run, what they store, what kernel functions they call.</li><li><b>Abstract interpretation</b>: run on sets of values; <b>JIT</b> means no runtime checks after.</li></ul>"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "Every packet in Cilium, Katran and Cloudflare's DDoS filter passed through it first",
+   "visual": "img/world.svg",
+   "file": "sections/01b-real-world.html",
+   "brief": "<p>It runs inside <code>bpf(BPF_PROG_LOAD)</code>: libbpf's <code>__load()</code> either succeeds or returns a verifier log. Cilium, Katran, Falco, bpftrace, sched_ext, Android and systemd all depend on it. Choose eBPF for bounded per-event logic at native speed; skip it when you need unbounded loops or would spend weeks fighting rejections.</p>"
+  },
+  {
+   "id": "onel",
+   "kicker": "§2 · The one-liner",
+   "title": "\"It checks programs are safe\" hides a path-by-path simulation",
+   "visual": "img/onel.svg",
+   "file": "sections/02-one-liner.html",
+   "brief": "<p>Hidden: it simulates <b>paths</b>, not lines; each number is tracked as a bit pattern <i>and</i> ranges; it only finishes because it prunes; \"safe\" excludes helpers, the JIT and speculation; and it rejects safe programs by design.</p>"
+  },
+  {
+   "id": "problem",
+   "guess": "budget",
+   "kicker": "§3 · The problem",
+   "title": "Native speed in the kernel leaves no room for runtime checks",
+   "visual": "img/problem.svg",
+   "file": "sections/03-problem.html",
+   "brief": "<p>At 100 Gb/s an XDP program gets ~6.7 ns per packet, so every check must be proven before it runs. Safety is undecidable in general; the verifier makes it decidable with limits: <b>1,000,000 processed instructions</b>, 4,096 instructions for unprivileged programs, 8,192 pending branches.</p>"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "A pessimistic accountant photocopies the ledger at every if",
+   "visual": "img/model.svg",
+   "file": "sections/04-mental-model.html",
+   "brief": "<p>Each register is a ledger entry (\"pointer 14 bytes into a packet known to be ≥ 14 long\"). Branches copy the ledger; accesses check the worst case; a ledger inside an older proven one closes the path. It breaks because the ledger is five approximations at once and ignores speculation.</p>"
+  },
+  {
+   "id": "mech",
+   "group": "Technical deep dive",
+   "guess": "offby1",
+   "kicker": "§5 · The mechanism, traced",
+   "title": "One XDP program, 18 instructions, every register state",
+   "visual": "img/mech.svg",
+   "file": "sections/05-mechanism.html",
+   "brief": "<p>Packet check gives <code>r=14</code>; a loaded byte is [0, 255]; <code>&amp;= 63</code> makes it [0, 63] via the tnum; the map lookup returns <code>map_value_or_null</code> until a null check; the access passes because 63 + 1 ≤ 64. With <code>+1</code> it is <b>rejected at load</b>.</p><p class=\"mini\">Step-through inside.</p>"
+  },
+  {
+   "id": "math",
+   "guess": "tnumadd",
+   "kicker": "§6 · The math",
+   "title": "Adding numbers with unknown bits: carries make bits unknown",
+   "visual": "img/math.svg",
+   "file": "sections/06-math.html",
+   "brief": "<p>A tnum (v, m) is the set of x with x &amp; ~m = v. tnum_add marks every bit where the min sum and max sum differ: (0; 0x3f) + 1 = <b>(0; 0x7f)</b>, so intervals tighten it back to [1, 64]. Unpruned cost doubles per <code>if</code>: 17 diamonds ≈ 2.6M instructions.</p><p class=\"mini\">Path-explosion calculator inside.</p>"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "Sound steps, no merging, and pruning by containment",
+   "visual": "img/why.svg",
+   "file": "sections/07-why-it-works.html",
+   "brief": "<p>Every transfer function over-approximates; states are copied at branches, never joined, so checks stay attached to their path; and since safety is monotone, a state inside a proven one needs no more work. Drop pruning and real programs explode past 1M.</p>"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Design knobs & alternatives",
+   "title": "Masks, loop styles and splitting are how authors fit the budget",
+   "visual": "img/knobs.svg",
+   "file": "sections/08-knobs.html",
+   "brief": "<p>Kernel limits (1M insns, 64 states per insn unprivileged, <code>unprivileged_bpf_disabled</code>) and author tactics (mask vs branch, <code>bpf_loop</code> vs iterators, tail calls). Alternatives: Wasm-style runtime checks, PREVAIL's relational domain, Rex's safe Rust, BCF's proofs.</p>"
+  },
+  {
+   "id": "breaks",
+   "guess": "cve",
+   "kicker": "§9 · Where it breaks",
+   "title": "One wrong bounds rule has repeatedly meant root",
+   "visual": "img/breaks.svg",
+   "file": "sections/09-where-it-breaks.html",
+   "brief": "<p>Most exploits: make the verifier believe a small range while the CPU sees a large one, then read and write past a map. <b>CVE-2021-31440</b> clamped 64→32-bit bounds separately; CVE-2023-2163 pruned an unsafe path. False rejects are the other failure: compiler rewrites and non-relational bounds.</p>"
+  },
+  {
+   "id": "wild",
+   "kicker": "§10 · In the wild",
+   "title": "Linux forks at every branch; PREVAIL merges and widens",
+   "visual": "img/wild.svg",
+   "file": "sections/10-in-the-wild.html",
+   "brief": "<p>Linux: path-sensitive, non-relational, ~200 commits a year to <code>verifier.c</code>, and it rewrites code after checking. eBPF for Windows uses PREVAIL's Zone domain with joins. Cilium compiles per endpoint so constants fold before verification.</p>"
+  },
+  {
+   "id": "frontier",
+   "group": "Research edge",
+   "kicker": "§11 · Frontier",
+   "title": "Prove the verifier, extend it with proofs, or contain it",
+   "visual": "img/frontier.svg",
+   "file": "sections/11-frontier.html",
+   "brief": "<p>BCF (SOSP 2025, best paper): user space proves what the verifier can't and a ~5k-line kernel checker verifies the proof. AEE (USENIX Sec 2025): runtime containment, <b>4.5×</b> smaller trusted base at 1.2% overhead. Also NEAT, state-embedding fuzzing, Rex, bpfix.</p>"
+  },
+  {
+   "id": "open",
+   "guess": "llm",
+   "kicker": "§11b · Open problems",
+   "title": "Nobody can prove the verifier sound, and its errors stump models",
+   "visual": "img/open.svg",
+   "file": "sections/11b-open-problems.html",
+   "brief": "<p>No machine-checked proof of the whole verifier; precision vs complexity; whether Rust should replace it; unprivileged eBPF; speculation; diagnostics. In one 2026 study, open-weight LLMs repaired only <b>0–37%</b> of rejections from the raw log.</p>"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "From cBPF and proof-carrying code to proof offload",
+   "visual": "img/lineage.svg",
+   "file": "sections/12-lineage.html",
+   "brief": "<p>Cousot (1977) → cBPF (1992) → PCC (1996) → eBPF verifier (2014) → tnums (2017) → bounded loops, precision (2019) → PREVAIL (2019) → Agni (2023) → BCF, AEE, Rex (2025).</p>"
+  },
+  {
+   "id": "hands",
+   "group": "Practice & self-test",
+   "kicker": "§13 · Hands-on",
+   "title": "Run the bound arithmetic in plain Python, no kernel needed",
+   "visual": "img/hands.svg",
+   "file": "sections/13-hands-on.html",
+   "brief": "<p><code>verifier_sim.py</code> reimplements the kernel's tnum ops and checks four variants of a map access (mask, off-by-one, branch, none). On Linux, load the matching XDP program with <code>bpftool -d</code> and read the real log.</p>"
+  },
+  {
+   "id": "quiz",
+   "builtin": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "brief": "<p>20 questions from mechanism to open problems. Answers hidden until you ask.</p>"
+  },
+  {
+   "id": "next",
+   "group": "Further",
+   "kicker": "§15 · Go deeper next",
+   "title": "JIT verification, relational domains, speculation",
+   "visual": "img/next.svg",
+   "file": "sections/15-go-deeper.html",
+   "brief": "<p>Jitterbug and verified JITs; Zones/Octagons and widening; transient-execution-aware static analysis.</p>"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Papers, kernel source, advisories",
+   "visual": "img/sources.svg",
+   "file": "sections/99-sources.html",
+   "credits": true,
+   "brief": "<p>Kernel source and docs, PREVAIL, Agni, NEAT, BCF, AEE, Rex, bpfix, CVE write-ups.</p>"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "How many lines of C is the kernel's main verifier file, verifier.c?",
+   "min": 0,
+   "max": 40000,
+   "step": 500,
+   "unit": " lines",
+   "answer": [
+    23000,
+    25500
+   ],
+   "start": 5000,
+   "tol": 2500,
+   "reveal": "<p><b>24,331 lines</b> in <code>kernel/bpf/verifier.c</code> on Linux master (Nov 2026), plus ~4,900 more in <code>states.c</code>, <code>liveness.c</code> and <code>tnum.c</code>. It's one of the largest single files in the kernel.</p>"
+  },
+  "paths": {
+   "q": "17 independent ifs, 10 instructions per arm, no pruning. Roughly how many instructions must the verifier walk?",
+   "options": [
+    "~340",
+    "~17,000",
+    "~260,000",
+    "~2.6 million"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>~2.6 million</b>: 10 × (2 + 4 + … + 2¹⁷). Past the 1M limit. With pruning at every join it's ~340 (§6).</p>"
+  },
+  "budget": {
+   "q": "For a privileged program, what is the hard limit on instructions the verifier may process during one load?",
+   "options": [
+    "4,096",
+    "65,536",
+    "1,000,000",
+    "No limit: it runs until done"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>1,000,000</b> (<code>BPF_COMPLEXITY_LIMIT_INSNS</code>, \"yes. 1M insns\"). 4,096 is the length cap for unprivileged programs. Processed instructions count every path, so a short program can still hit it.</p>"
+  },
+  "offby1": {
+   "q": "idx is in [0, 63]; someone writes idx + 1 and reads 1 byte from a 64-byte map value. Only 1 input in 256 overflows. What happens?",
+   "options": [
+    "Accepted: overflow is unlikely",
+    "Accepted with a runtime bounds check inserted",
+    "Rejected at load time",
+    "Index silently clamped"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>Rejected at load.</b> The verifier checks the worst case (umax 64 + 1 &gt; 64). It never inserts bounds checks for this; there is no runtime check at all in JITed code.</p>"
+  },
+  "tnumadd": {
+   "q": "tnum (value 0x0, mask 0x3f) = {0..63}, plus the constant 1. What tnum does the kernel compute?",
+   "options": [
+    "(0x1; 0x3f)",
+    "(0x0; 0x7f)",
+    "(0x40; 0x3f)",
+    "(0x0; 0x3f)"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>(0x0; 0x7f)</b> = [0, 127]. 63 + 1 = 64 sets bit 6, so a carry can reach it; tnum_add marks every bit where the min sum (1) and max sum (64) differ. (0x1; 0x3f) would be unsound.</p>"
+  },
+  "cve": {
+   "q": "Which bug class accounts for most eBPF verifier privilege-escalation CVEs?",
+   "options": [
+    "JIT miscompilation",
+    "Wrong bounds after arithmetic or 32/64-bit conversion",
+    "Memory bugs inside helper functions",
+    "Overflow of the processed-instruction counter"
+   ],
+   "answer": 1,
+   "reveal": "<p><b>Wrong bounds tracking</b>: CVE-2020-8835, CVE-2021-3490, CVE-2021-31440 all had the verifier believe a range the CPU could leave. Pruning (CVE-2023-2163) and pointer types (CVE-2022-23222) are the runners-up.</p>"
+  },
+  "llm": {
+   "q": "Given only the raw verifier log, what share of 75 real rejections did open-weight LLMs repair in one try (2026 study)?",
+   "options": [
+    "0–37%",
+    "40–60%",
+    "60–80%",
+    "Over 80%"
+   ],
+   "answer": 0,
+   "reveal": "<p><b>0–37%</b> (Qwen2.5 0%, Qwen3.6 29.3%, GLM 5.2 37.3%). A localized diagnostic added 11–21 points. The log says where the proof failed, not where it was lost.</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "q": "What does the verifier know about a byte loaded from a packet, and how is it written in the log?",
+   "a": "A SCALAR_VALUE with umin 0, umax 255 and tnum (0x0; 0xff): the top 56 bits are known zero, the low 8 unknown. The log prints it as var_off=(0x0; 0xff) next to the bounds.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "Why does the trace copy ctx from R1 into R6 at the start?",
+   "a": "Helper calls clobber R1–R5 (they become NOT_INIT after the call). R6–R9 are callee-saved, so values needed after a call must live there.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "What changes at a comparison of a packet pointer against data_end?",
+   "a": "On the branch where ptr+14 ≤ data_end, every packet pointer sharing that id gets range r=14, so later loads at offsets below 14 are proven in bounds.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "What does mark_chain_precision do and when is it called?",
+   "a": "When a scalar starts to matter for safety (pointer arithmetic, a size argument), it walks backward through the instruction history and marks every register or stack slot that contributed to it as precise, in the current and earlier checkpoint states, so pruning compares them exactly.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How does bpf_loop avoid unrolling?",
+   "a": "The callback is verified once with an unknown iteration index; the runtime calls it up to 2²³ times. The loop body never gets walked N times.",
+   "sec": "mech"
+  },
+  {
+   "type": "Why",
+   "q": "Why keep both a tnum and intervals instead of one domain?",
+   "a": "tnum captures bit facts (alignment, masks) intervals can't; intervals capture non-power-of-two bounds (≤ 1500) a tnum rounds up to 2047. reg_bounds_sync lets each tighten the other.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why is tnum_add not just 'OR the two masks'?",
+   "a": "Unknown low bits can produce carries into known higher bits. (0; 0x3f) + 1 can be 64, which sets bit 6; ORing masks would claim bit 6 is 0. Comparing min sum and max sum finds every carry-affected bit.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why does the Linux verifier never merge states at control-flow joins?",
+   "a": "Merging would widen ranges and lose path-specific facts, so a bounds check on one arm would no longer prove the access after the join. Path sensitivity plus pruning keeps those facts at the cost of more states.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why is the limit expressed in processed instructions rather than program length?",
+   "a": "Cost is paths × path length. A short program with many independent branches can need millions of steps; the 1M cap bounds load-time CPU regardless of program size.",
+   "sec": "problem"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What would break if precision tracking were removed but pruning kept?",
+   "a": "Pruning would rarely fire: states differing in irrelevant counters wouldn't match, loops and diamonds would re-explore, and big programs would hit the 1M limit. Correctness is unaffected; acceptance drops.",
+   "sec": "why"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if the verifier had only intervals and no tnum?",
+   "a": "Alignment proofs vanish (x & ~3 is no longer known 4-aligned) and shifts/ORs lose information, so strict-alignment and some packet-offset programs fail. Most mask-based bounds still work through the AND interval rule.",
+   "sec": "why"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "Suppose 32-bit subregister bounds had never been added. Would CVE-2021-31440 exist? What would we lose?",
+   "a": "That specific bug lives in __reg_combine_64_into_32, so no. But every ALU32 op (common with -mcpu=v3) would wipe the 64-bit bounds, causing many false rejections.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Sketch the generic exploit pattern for a verifier bounds bug.",
+   "a": "Find a sequence where the verifier's range for a scalar is narrower than the real value (often 0 vs 1), multiply or shift it into a large offset the verifier believes is 0, add it to a map-value pointer, then read/write out of bounds into adjacent kernel objects to get arbitrary R/W.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "How can a pruning bug be exploitable when every individual check is right?",
+   "a": "If a path is pruned against a stored state that wasn't actually a superset (because a scalar that mattered was left imprecise), the unsafe continuation of that path is never walked. CVE-2023-2163 was this.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Why does a correct verifier not stop Spectre-style attacks through eBPF?",
+   "a": "It proves architectural safety only. A mispredicted branch can execute code with values the verifier proved impossible, leaving cache traces; that's why masking, barriers and unprivileged-off defaults exist.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Connection",
+   "q": "How does PREVAIL's approach differ from Linux's, and what does it buy?",
+   "a": "PREVAIL is a classic abstract interpreter with joins, widening and a relational Zone domain (x − y ≤ c). It handles loops via invariants in polynomial time and remembers relations like data_end − ptr ≥ 14 across merges, at higher per-state cost.",
+   "sec": "wild"
+  },
+  {
+   "type": "Connection",
+   "q": "How is BCF related to proof-carrying code (1996)?",
+   "a": "Same split: untrusted party produces a proof, the kernel only checks it. BCF applies it on demand, only where the verifier's own analysis is too imprecise, with cvc5 producing proofs and a ~5k-line in-kernel checker.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Connection",
+   "q": "What does AEE trade compared to fixing verifier bugs?",
+   "a": "It enforces the verifier's approximations at runtime, so a soundness bug terminates the program instead of enabling an exploit: 4.5× smaller trusted base, ~1.2% runtime overhead, but the cost is paid on every execution and false rejects remain.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "What would a machine-checked soundness proof of the Linux verifier have to cover beyond the range operators?",
+   "a": "Pruning and state equivalence, precision backtracking, liveness, register id linking, helper/kfunc models, post-verification rewriting, and the 32/64-bit sync rules, all on a codebase changing ~200 times a year.",
+   "sec": "open"
+  },
+  {
+   "type": "Open",
+   "q": "Should Rust replace the verifier for kernel extensions?",
+   "a": "Contested. Rex says yes with a runtime for termination and panics; Starovoitov argues the verifier must stay as the security boundary while programmer-error checks move to rustc. Trusting rustc and unsafe kernel crates is the sticking point.",
+   "sec": "open"
+  }
+ ],
+ "figures": {
+  "pipeline": {
+   "original": true,
+   "file": "img/fig/own-pipeline.svg",
+   "caption": "The load path: clang emits bytecode, libbpf relocates it, and inside bpf(BPF_PROG_LOAD) the verifier walks every path before the kernel rewrites and JIT-compiles it. Rejection returns a log and an error code."
+  },
+  "tnumadd": {
+   "original": true,
+   "file": "img/fig/own-tnumadd.svg",
+   "caption": "tnum_add on (0; 0x3f) + 1, bit by bit: the minimum sum and maximum sum differ in bits 0 and 6, and together with the input mask that makes bits 0–6 unknown."
+  },
+  "prune": {
+   "original": true,
+   "file": "img/fig/own-prune.svg",
+   "caption": "Pruning by containment: the checkpoint stored at instruction 9 was proven safe for R7 in [0, 63], so a later path arriving with R7 in [8, 15] stops there."
+  },
+  "cve": {
+   "original": true,
+   "file": "img/fig/own-cve31440.svg",
+   "caption": "CVE-2021-31440: deriving 32-bit bounds from u64 bounds one at a time gave [1, 2³²−1], but 2³² has low 32 bits equal to 0, outside the claimed range.",
+   "source": {
+    "cite": "Zero Day Initiative, \"CVE-2021-31440: An Incorrect Bounds Calculation in the Linux Kernel eBPF Verifier\"",
+    "url": "https://www.zerodayinitiative.com/blog/2021/5/26/cve-2021-31440-an-incorrect-bounds-calculation-in-the-linux-kernel-ebpf-verifier",
+    "figure": "write-up"
+   }
+  },
+  "rexgap": {
+   "file": "img/fig/rex-gap.png",
+   "caption": "The language-verifier gap: developers check their code against the language's contract (p), but the kernel verifier checks bytecode against its own (q), and its errors come back without a source-level explanation.",
+   "source": {
+    "cite": "Jia et al., \"Safe and usable kernel extensions with Rex\", USENIX ATC 2025",
+    "url": "https://arxiv.org/abs/2502.18832",
+    "figure": "Fig. 1"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from the arXiv source and recompressed"
+  },
+  "rexov": {
+   "file": "img/fig/rex-overview.png",
+   "caption": "Rex replaces the verifier: safe Rust is checked by a trusted compiler toolchain, and a kernel runtime handles termination, panics and stack unwinding.",
+   "source": {
+    "cite": "Jia et al., \"Safe and usable kernel extensions with Rex\", USENIX ATC 2025",
+    "url": "https://arxiv.org/abs/2502.18832",
+    "figure": "Fig. 4"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from the arXiv source and recompressed"
+  },
+  "bpfixbench": {
+   "file": "img/fig/bpfix-bench.png",
+   "caption": "Repair success on 75 verifier-rejection tasks: raw log vs a localized bpfix diagnostic, one try vs one failure-informed retry, for three open-weight models.",
+   "source": {
+    "cite": "\"Characterizing and Bridging the Diagnostic Gap in eBPF Verifier Rejections\", arXiv 2026",
+    "url": "https://arxiv.org/abs/2607.02748",
+    "figure": "Fig. 6"
+   },
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "modified": "rendered from the arXiv source and recompressed"
+  }
+ }
+}

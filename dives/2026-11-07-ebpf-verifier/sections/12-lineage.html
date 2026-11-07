@@ -1,0 +1,19 @@
+<pre><code>1977  Cousot &amp; Cousot: abstract interpretation
+1992  McCanne &amp; Jacobson: BSD Packet Filter (cBPF) — 2 regs, forward jumps only, trivially safe
+1996  Necula &amp; Lee: Proof-carrying code (load untrusted code if it carries a checkable proof)
+  │
+2014  Starovoitov: eBPF ISA + verifier (Linux 3.18): 11 regs, maps, helpers, DAG-only control flow
+2017  Edward Cree: tnums for variable offsets (Linux 4.14)
+2018  Spectre: pointer masking / sanitize_ptr_alu in the verifier
+2019  1M processed-insn limit (~5.2); bounded loops + precision tracking (5.3)
+2019  PREVAIL (PLDI): abstract interpretation with Zone domain → eBPF for Windows
+2020  32-bit subregister bounds (5.7) → CVE-2021-3490 / -31440 wave
+2020  Jitterbug (OSDI): verified BPF JITs
+2021  Unprivileged BPF off by default (distros; upstream Kconfig option)
+2022  bpf_loop (5.17); CGO: tnum ops proven sound and optimal
+2023  Open-coded iterators (6.4); Agni (CAV): range analysis checked across 16 kernels
+2024  NEAT (SAS); state embedding (OSDI); sched_ext merged (6.12)
+2025  BCF (SOSP), AEE (USENIX Sec), Rex (ATC); pruning/liveness split into states.c / liveness.c
+2026  bpfix, Heimdall; Rust-first verifier discussion (LPC)</code></pre>
+<p><b>Evolved from:</b> cBPF's "safe by construction" (so small nothing can go wrong) and proof-carrying code's idea that the kernel should check, not trust. <b>What it is:</b> a path-sensitive abstract interpreter with a non-relational domain, tuned by a decade of special cases. <b>What came after (or alongside):</b> relational verifiers (PREVAIL), verified-component work (Agni, Jitterbug), proof offload (BCF), runtime containment (AEE), and language-based replacements (Rex, BeePL).</p>
+<p class="mini">Version numbers for 4.14 (tnums), 5.3, 5.17, 6.4 are from kernel history as I know it and the research notes; the 1M-limit version is uncertain between 5.2 and 5.4 across sources.</p>

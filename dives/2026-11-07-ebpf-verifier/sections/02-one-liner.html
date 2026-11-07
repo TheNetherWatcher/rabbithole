@@ -1,0 +1,9 @@
+<blockquote>"The verifier checks that an eBPF program is safe before the kernel runs it."</blockquote>
+<p>True, and it hides almost everything interesting:</p>
+<ol>
+<li><b>"Checks" means simulates every path, symbolically.</b> It is not a type checker over source code; it is a path-sensitive abstract interpreter over bytecode, and its cost is the number of paths, not the number of instructions. That is why the limit is 1,000,000 <em>processed</em> instructions while unprivileged programs may only be 4,096 instructions long. (§5, §6)</li>
+<li><b>What it knows about a number is two approximations at once</b>: a bit pattern with unknown bits (a "tnum") and signed/unsigned min/max ranges, in 64- and 32-bit flavours, which constantly refine each other. Most verifier CVEs are a wrong answer in that arithmetic. (§6, §9)</li>
+<li><b>It only finishes because it forgets.</b> State pruning stops exploring a path when its state is contained in one already proven safe, and precision tracking decides which numbers can be forgotten. Pruning is where both its speed and some of its worst bugs come from. (§7, §9)</li>
+<li><b>"Safe" is narrow.</b> It means "this bytecode respects the verifier's model of memory and helpers". Helpers, kfuncs, the JIT and speculative execution are outside that proof. (§9)</li>
+<li><b>It rejects safe programs on purpose.</b> Sound over-approximation means false rejections, and developers rewrite correct code until the verifier can see why it's correct. (§8, §11b)</li>
+</ol>

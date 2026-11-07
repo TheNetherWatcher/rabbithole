@@ -1,0 +1,20 @@
+<p><b>The core insight:</b> safety is a property of every reachable state, and the set of reachable states can be over-approximated compactly enough to enumerate. The verifier never proves "this program is correct"; it proves "every state this program can reach is inside a set I've checked, and no state in that set does anything unsafe". Three properties make that work:</p>
+<ol>
+<li><b>Soundness of every transfer function</b>: each ALU op, load, helper summary and branch refinement maps a superset of the real values to a superset of the real results. Composed along a path, the final abstract state still contains the real one.</li>
+<li><b>Path sensitivity</b>: state is copied at branches, never merged (no "join" of the two arms into a wider interval as a classic abstract interpreter would do). That's what lets a bounds check on one path prove the access on the same path. Merging would forget that <code>len ≤ 63</code> only holds on the fall-through arm.</li>
+<li><b>Subsumption-based pruning</b>: since safety is monotone (if every state in a set S is safe, every state in a subset of S is safe), a new state contained in an already-verified one needs no further exploration. That is the only thing standing between path sensitivity and 2<sup>k</sup> blow-up.</li>
+</ol>
+<figure data-fig="prune"></figure>
+
+<h3>Ablations: remove one piece, see what breaks</h3>
+<table>
+<tr><th>Remove</th><th>What happens</th></tr>
+<tr><td>tnum (keep only intervals)</td><td>Masking-based bounds (<code>x &amp; 0x3f</code>) still work via the AND interval rule, but alignment is lost: <code>x &amp; ~3</code> then pointer add can't prove 4-byte alignment; shifts and ORs lose most information.</td></tr>
+<tr><td>intervals (keep only tnum)</td><td>Every bound check rounds up to a power of two: <code>if len &gt; 1500</code> proves only len ≤ 2047, so accesses into a 1,500-byte buffer fail. Huge false-rejection rate.</td></tr>
+<tr><td>32-bit subregister bounds</td><td>Programs compiled with ALU32 (<code>-mcpu=v3</code> or <code>-mattr=+alu32</code>) emit <code>w</code>-register ops whose results are zero-extended; without separate 32-bit ranges every such op wipes the 64-bit bounds. (Adding them in 5.7 also introduced CVE-2021-3490 and CVE-2021-31440.)</td></tr>
+<tr><td>path sensitivity (join at merges)</td><td>The classic "check then use" idiom fails whenever the check and the use are separated by any merge point. PREVAIL gets away with joins because its relational Zone domain remembers <code>data_end − ptr ≥ 14</code> as a relation, at higher cost per state.</td></tr>
+<tr><td>pruning</td><td>Exponential: real Cilium programs would blow through 1M processed instructions immediately.</td></tr>
+<tr><td>precision tracking</td><td>Pruning still works but rarely fires: two states differing in an irrelevant counter don't match, so loops and diamonds re-explore. Processed-instruction counts on large programs go up by multiples.</td></tr>
+<tr><td>liveness</td><td>Dead registers with stale values block matches; same effect as above.</td></tr>
+<tr><td>pointer type tags</td><td>Nothing stops <code>*(u64*)(scalar)</code> (arbitrary kernel read) or leaking a pointer value to user space through a map.</td></tr>
+</table>

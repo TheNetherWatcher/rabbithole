@@ -1,0 +1,35 @@
+<h3>Papers</h3>
+<ul>
+<li>Gershuni et al., "Simple and Precise Static Analysis of Untrusted Linux Kernel Extensions" (PREVAIL), PLDI 2019 — <a href="https://VBPF.github.io/assets/prevail-paper.pdf" target="_blank" rel="noopener">pdf</a></li>
+<li>Vishwanathan, Shachnai, Narayana, Nagarakatte, "Verifying the Verifier: eBPF Range Analysis Verification" (Agni), CAV 2023 — <a href="https://people.cs.rutgers.edu/~sn349/papers/agni-cav2023.pdf" target="_blank" rel="noopener">pdf</a> · <a href="https://github.com/bpfverif/agni/" target="_blank" rel="noopener">code</a></li>
+<li>Shachnai et al., "Fixing Latent Unsound Abstract Operators in the eBPF Verifier", SAS 2024 — <a href="https://link.springer.com/chapter/10.1007/978-3-031-74776-2_15" target="_blank" rel="noopener">link</a></li>
+<li>Sun &amp; Su, "Validating the eBPF Verifier via State Embedding", OSDI 2024 — <a href="https://www.usenix.org/system/files/osdi24-sun-hao.pdf" target="_blank" rel="noopener">pdf</a></li>
+<li>Sun &amp; Su, "Approximation Enforced Execution of Untrusted Linux Kernel Extensions", USENIX Security 2025 — <a href="https://www.usenix.org/conference/usenixsecurity25/presentation/sun-hao" target="_blank" rel="noopener">link</a></li>
+<li>Sun &amp; Su, "Prove It to the Kernel: Precise Extension Analysis via Proof-Guided Abstraction Refinement" (BCF), SOSP 2025 — <a href="https://dl.acm.org/doi/10.1145/3731569.3764796" target="_blank" rel="noopener">ACM</a> · <a href="https://lkml.iu.edu/2511.0/06798.html" target="_blank" rel="noopener">RFC cover letter</a></li>
+<li>Jia et al., "Safe and usable kernel extensions with Rex", USENIX ATC 2025 — <a href="https://arxiv.org/abs/2502.18832" target="_blank" rel="noopener">arXiv</a></li>
+<li>"Comparing the Precision of Abstract Operators in the eBPF Verifier Using Differential Synthesis", 2025 — <a href="https://link.springer.com/chapter/10.1007/978-3-032-07106-4_7" target="_blank" rel="noopener">link</a>; "Automatic Synthesis of Abstract Operators for eBPF" (Vayu), 2025 — <a href="https://dl.acm.org/doi/10.1145/3748355.3748361" target="_blank" rel="noopener">link</a></li>
+<li>"Characterizing and Bridging the Diagnostic Gap in eBPF Verifier Rejections" (bpfix), 2026 — <a href="https://arxiv.org/abs/2607.02748" target="_blank" rel="noopener">arXiv</a></li>
+<li>"Heimdall: Formally Verified Automated Migration of Legacy eBPF Programs to Rust", 2026 — <a href="https://arxiv.org/abs/2605.25411" target="_blank" rel="noopener">arXiv</a></li>
+<li>"BeePL: Correct-by-compilation kernel extensions", 2025 — <a href="https://arxiv.org/abs/2507.09883" target="_blank" rel="noopener">arXiv</a></li>
+<li>Kirzner &amp; Morrison, "An Analysis of Speculative Type Confusion Vulnerabilities in the Wild", USENIX Security 2021 — <a href="https://www.usenix.net/system/files/sec21-kirzner.pdf" target="_blank" rel="noopener">pdf</a></li>
+<li>Nelson et al., "Specification and verification in the field: Applying formal methods to BPF just-in-time compilers in the Linux kernel" (Jitterbug), OSDI 2020</li>
+</ul>
+<h3>Code and docs</h3>
+<ul>
+<li>Linux kernel: <a href="https://github.com/torvalds/linux/blob/master/kernel/bpf/verifier.c" target="_blank" rel="noopener">verifier.c</a>, <a href="https://github.com/torvalds/linux/blob/master/kernel/bpf/tnum.c" target="_blank" rel="noopener">tnum.c</a>, <a href="https://github.com/torvalds/linux/blob/master/Documentation/bpf/verifier.rst" target="_blank" rel="noopener">Documentation/bpf/verifier.rst</a></li>
+<li><a href="https://docs.kernel.org/bpf/bpf_design_QA.html" target="_blank" rel="noopener">BPF design Q&amp;A</a> · <a href="https://docs.kernel.org/bpf/kfuncs.html" target="_blank" rel="noopener">kfuncs</a> · <a href="https://docs.kernel.org/bpf/standardization/instruction-set.html" target="_blank" rel="noopener">ISA</a></li>
+<li><a href="https://docs.ebpf.io/linux/concepts/verifier/" target="_blank" rel="noopener">ebpf.io verifier concept</a> · <a href="https://docs.ebpf.io/linux/kfuncs/bpf_iter_num_new/" target="_blank" rel="noopener">bpf_iter_num_new</a></li>
+<li><a href="https://github.com/libbpf/libbpf-bootstrap/blob/master/examples/c/minimal.c" target="_blank" rel="noopener">libbpf-bootstrap minimal.c</a></li>
+<li><a href="https://github.com/falcosecurity/libs/issues/1850" target="_blank" rel="noopener">falcosecurity/libs#1850</a> (verifier log sample)</li>
+<li><a href="https://www.lkml.org/lkml/2014/7/18/137" target="_blank" rel="noopener">2014 eBPF verifier posting</a></li>
+</ul>
+<h3>Articles, talks, advisories</h3>
+<ul>
+<li><a href="https://pchaigno.github.io/ebpf/2026/01/20/state-pruning-timeline.html" target="_blank" rel="noopener">Chaignon, state pruning timeline</a> · <a href="https://lpc.events/event/19/sessions/235/" target="_blank" rel="noopener">LPC 2025 "Making Sense of State Pruning"</a></li>
+<li><a href="https://isovalent.com/blog/post/ebpf-yes-its-turing-complete/" target="_blank" rel="noopener">Isovalent: eBPF, yes it's Turing complete</a></li>
+<li><a href="https://lwn.net/Articles/1075067/" target="_blank" rel="noopener">LWN: Rust-first BPF verifier discussion</a></li>
+<li><a href="https://www.zerodayinitiative.com/blog/2021/5/26/cve-2021-31440-an-incorrect-bounds-calculation-in-the-linux-kernel-ebpf-verifier" target="_blank" rel="noopener">ZDI: CVE-2021-31440</a> · <a href="https://access.redhat.com/security/cve/cve-2021-3490" target="_blank" rel="noopener">Red Hat: CVE-2021-3490</a> · <a href="https://seclists.org/oss-sec/2022/q1/49" target="_blank" rel="noopener">oss-sec: CVE-2022-23222</a> · <a href="https://seclists.org/oss-sec/2022/q2/175" target="_blank" rel="noopener">oss-sec: CVE-2021-4204</a></li>
+<li><a href="https://bughunters.google.com/blog/6303226026131456/a-deep-dive-into-cve-2023-2163-how-we-found-and-fixed-an-ebpf-linux-kernel-vulnerability" target="_blank" rel="noopener">Google: CVE-2023-2163</a> · <a href="https://dbugs.ptsecurity.com/vulnerability/PT-2024-4768" target="_blank" rel="noopener">PT: CVE-2024-41003</a> · <a href="https://osv.dev/vulnerability/CVE-2026-53671" target="_blank" rel="noopener">OSV: CVE-2026-53671 (PREVAIL)</a></li>
+<li><a href="https://lkml.iu.edu/hypermail/linux/kernel/2502.3/01874.html" target="_blank" rel="noopener">Gerhorst: Mitigate Spectre v1 using barriers (RFC)</a> · <a href="https://www.phoronix.com/news/Spectre-BHI-Linux-Mitigations" target="_blank" rel="noopener">Phoronix: Spectre-BHI</a></li>
+<li><a href="https://lists.openwall.net/netdev/2021/10/27/370" target="_blank" rel="noopener">netdev: disallow unprivileged BPF by default</a></li>
+</ul>

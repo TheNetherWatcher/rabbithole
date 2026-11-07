@@ -1,0 +1,65 @@
+<p>Where the verifier sits on the load path, before the JIT and before any hook can fire:</p>
+<figure data-fig="pipeline"></figure>
+<p>One XDP program, traced the way the verifier walks it. It reads byte 13 of the packet, masks it to 6 bits, looks up a 64-byte map value and reads one byte at that offset (the plain-English example, as bytecode). Register states are written in the style of the verifier log at <code>log_level=2</code>, simplified: <code>var_off=(value; mask)</code> is the tnum, <code>r=14</code> on a packet pointer means "14 bytes past this pointer are proven to exist".</p>
+<div class="widget" role="group" aria-label="Verifier trace step-through">
+<div id="mech-panel" class="mech-panel"></div>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+</div>
+</div>
+<style>
+#c-mech .mech-panel{min-height:210px}
+#c-mech .mp-insn{font:600 14px var(--mono);background:var(--code);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow-x:auto;white-space:pre}
+#c-mech .mp-state{font:13px var(--mono);color:var(--accent);margin:8px 0;white-space:pre-wrap;word-break:break-word}
+#c-mech .mp-note{font:14px/1.5 system-ui,sans-serif;color:var(--ink)}
+#c-mech .mp-ok{color:var(--ok);font-weight:700}
+#c-mech .mp-bad{color:var(--bad);font-weight:700}
+</style>
+<script>
+(function(){
+var S=[
+["0: r6 = r1","R1=ctx() R6=ctx() R10=fp0","Entry: R1 holds the context pointer (struct xdp_md*), R10 the read-only frame pointer. Every other register is NOT_INIT: reading one now is an immediate rejection. Copy ctx to R6 because helper calls clobber R1–R5; R6–R9 survive calls."],
+["1: r2 = *(u32 *)(r6 +0)   ; ctx->data\n2: r3 = *(u32 *)(r6 +4)   ; ctx->data_end","R2=pkt(off=0,r=0) R3=pkt_end()","Context accesses are checked against a per-program-type table (is_valid_access). Offset 0 of xdp_md becomes a <b>PTR_TO_PACKET</b>, offset 4 a <b>PTR_TO_PACKET_END</b>. r=0: zero bytes are proven readable yet."],
+["3: r4 = r2\n4: r4 += 14","R4=pkt(off=14,r=0)","Pointer + constant is allowed on packet pointers; the offset is tracked exactly. No access happened, so nothing is checked yet."],
+["5: if r4 &gt; r3 goto drop","taken:  (drop path pushed on the stack)\nfall:   R2=pkt(off=0,r=14) R4=pkt(off=14,r=14)","A comparison of pkt against pkt_end is special-cased: on the fall-through path data+14 ≤ data_end, so every packet pointer sharing R2's id gets <b>r=14</b>. The taken path is pushed onto the exploration stack (push_stack) to be walked later."],
+["6: r7 = *(u8 *)(r2 +13)","R7=scalar(umin=0,umax=255,var_off=(0x0; 0xff))","check_packet_access: offset 13 + size 1 = 14 ≤ r=14 <span class=\"mp-ok\">✓</span>. The loaded byte is a SCALAR_VALUE: nothing known except that the top 56 bits are zero, so tnum mask 0xff and range [0, 255]."],
+["7: r7 &amp;= 63","R7=scalar(umin=0,umax=63,var_off=(0x0; 0x3f))","tnum_and keeps only bits that could be 1 in both operands: mask 0xff &amp; 0x3f = 0x3f. reg_bounds_sync then derives umax = value|mask = 63 from the tnum. No branch needed: the AND alone bounds it."],
+["8: *(u32 *)(r10 -4) = 0\n9: r2 = r10\n10: r2 += -4","fp-4=0000 R2=fp(off=-4)","The key lives on the stack. The store marks stack bytes fp-4..fp-1 as initialized; the helper will read them, and reading uninitialized stack would be rejected."],
+["11: r1 = map[counts] ll\n12: call bpf_map_lookup_elem","R0=map_value_or_null(id=1,ks=4,vs=64)  R1–R5=NOT_INIT","check_helper_call verifies R1 is a map pointer and R2 points to 4 initialized bytes (key_size=4). The return type is <b>PTR_TO_MAP_VALUE_OR_NULL</b>: dereferencing it now is illegal. After the call R1–R5 are scrubbed; R7 survives."],
+["13: if r0 == 0 goto drop","fall: R0=map_value(off=0,ks=4,vs=64)","The null check converts the type on the non-null branch (mark_ptr_or_null_regs), and every copy with the same id converts too. Pointer arithmetic on the _OR_NULL type before this point was exactly CVE-2022-23222."],
+["14: r0 += r7","R0=map_value(off=0,vs=64,umax=63,var_off=(0x0; 0x3f))","Pointer + bounded scalar: allowed on map values. The pointer inherits R7's bounds as a variable offset. For unprivileged loaders this is also where Spectre masking (sanitize_ptr_alu) is emitted."],
+["15: r1 = *(u8 *)(r0 +0)","check: umax 63 + off 0 + size 1 = 64 ≤ value_size 64","check_map_access tests the worst case: <span class=\"mp-ok\">✓ accepted</span>. Had line 7 been followed by <code>r7 += 1</code>, umax would be 64 and 64+1 &gt; 64: <span class=\"mp-bad\">✗ invalid access to map value</span>, even though only one input value in 256 triggers it."],
+["16: r0 = 2   ; XDP_PASS\n17: exit","R0=2","At exit R0 must be initialized and in the allowed return range for the hook. This path is done. The verifier pops the next pending state (the two drop branches) and walks those, then checks for leaked references and reports the totals: processed insns, states, peak states."]
+];
+var i=0,p=document.getElementById('mech-panel'),n=document.getElementById('mech-n');
+function r(){var s=S[i];p.innerHTML='<div class="mp-insn">'+s[0]+'</div><div class="mp-state">'+s[1]+'</div><div class="mp-note">'+s[2]+'</div>';n.textContent='step '+(i+1)+' / '+S.length;}
+document.getElementById('mech-prev').onclick=function(){if(i>0){i--;r();}};
+document.getElementById('mech-next').onclick=function(){if(i<S.length-1){i++;r();}};
+r();
+})();
+</script>
+
+<h3>The walk itself</h3>
+<pre><code>bpf_check()
+  check_cfg()              # DAG/CFG pass: reachability, find prune points, back-edges
+  do_check_common()
+    state = initial (R1=ctx, R10=fp, rest NOT_INIT)
+    loop:
+      if insn is a prune point and bpf_is_state_visited(state): goto pop   # pruned
+      do_check one insn:   check_alu_op / check_mem_access / check_helper_call / check_cond_jmp_op
+      processed++ ; if processed &gt; 1,000,000: reject "too complex"
+      conditional jump: is_branch_taken()? follow one side : push_stack(other side), refine both
+      exit: pop:  state = pop_stack() or done</code></pre>
+<p>It is a depth-first walk with an explicit stack of pending branch states. The checkers named above are real functions in <code>kernel/bpf/verifier.c</code>; pruning and its state comparison (<code>states_equal</code>, <code>regsafe</code>, <code>stacksafe</code>) were split out into <code>kernel/bpf/states.c</code> in the current tree.</p>
+
+<h3>Branches are where knowledge is created</h3>
+<p>Arithmetic only ever loses information. Conditional jumps are where the verifier gains it. For <code>if r7 &gt; 63 goto L</code> the verifier makes two copies of the state and narrows each (<code>regs_refine_cond_op</code>): the taken copy gets umin = 64, the fall-through copy gets umax = 63, and then each copy's tnum and other ranges are re-synced from the new bound. If one side is impossible given the current bounds (<code>is_branch_taken</code>, e.g. testing <code>r7 &gt; 100</code> when umax is 63) that side is never explored. Dead-branch elimination is a pruning tool in its own right: newer kernels also use the tnum to decide <code>JEQ/JNE</code> against constants (<a href="https://pchaigno.github.io/ebpf/2026/01/20/state-pruning-timeline.html" target="_blank" rel="noopener">Chaignon's pruning timeline</a>).</p>
+
+<h3>Pruning: stopping early without missing a path</h3>
+<p>At prune points (jump targets and some call sites found by the CFG pass), the verifier stores a checkpoint of the state. When it later arrives at the same instruction with a new state, it compares against each stored one. If every live register and stack slot in the new state is "contained" in the old one, everything reachable from here was already checked from a looser state, so this path is pruned. Containment (<code>regsafe</code>) means: same pointer type and offset; for scalars, the new range and tnum lie inside the old ones; and registers that are dead (never read again) are ignored entirely (<code>clean_verifier_state</code>).</p>
+<p>The subtle part is <b>precision tracking</b> (since Linux 5.3). Most scalars never influence safety: a counter that's incremented and written back to a map doesn't matter whatever its value. Such scalars are left <em>imprecise</em>, and an imprecise scalar in the old state matches any scalar in the new state. Only when a scalar is used in a way that affects safety (pointer arithmetic, a helper size argument, a bounds-relevant compare) does the verifier call <code>mark_chain_precision</code>, which backtracks through the instruction history and marks every register and stack slot that fed into it as precise, in the current state and in earlier checkpoints. Get that backtracking wrong and the verifier prunes a path that actually reached an unsafe state; see §9.</p>
+
+<h3>Loops</h3>
+<p>Bounded loops (Linux 5.3+) are verified by walking them: each iteration is new instructions processed, until either the loop exit condition becomes provably taken from the tracked bounds or a back-edge state is pruned against an earlier iteration's checkpoint. A loop of 1,000 iterations with a 50-instruction body costs ~50,000 of the 1M budget; nest two and you're out. Two escape hatches avoid unrolling: <code>bpf_loop(nr, callback, ctx, 0)</code> (5.17) verifies the callback once with an unknown index and runs up to 2<sup>23</sup> iterations at runtime; open-coded iterators such as <code>bpf_iter_num_new/next/destroy</code> (6.4) let the verifier converge the loop body by comparing iterator states loosely, so the body is verified a small number of times instead of N.</p>

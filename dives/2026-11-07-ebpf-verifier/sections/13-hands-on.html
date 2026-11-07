@@ -1,0 +1,35 @@
+<h3>Part A (any OS, 5 min): the bound arithmetic, in Python</h3>
+<p><code>verifier_sim.py</code> in this dive folder reimplements <code>tnum_and</code>, <code>tnum_add</code>, <code>tnum_range</code>, <code>tnum_intersect</code> and the bounds sync, then checks a 1-byte read from a 64-byte map value in four variants. No kernel needed.</p>
+<pre><code>python3 verifier_sim.py</code></pre>
+<pre><code>== A: mask the index, no branch
+  r3 = r2 &amp; 0x3f        -&gt; r3: umin=0 umax=63 tnum=(value=0x0, mask=0x3f)
+  access 1B at map_value+r3: worst end 64 vs value_size 64 -&gt; ACCEPT
+== B: mask, then +1 (off-by-one)
+  r3 += 1               -&gt; r3: umin=1 umax=64 tnum=(value=0x0, mask=0x7f)
+  access 1B at map_value+r3: worst end 65 vs value_size 64 -&gt; REJECT
+== C: branch check, no mask
+  if r2 &gt; 63 (fall)     -&gt; r2*fall: umin=0 umax=63 tnum=(value=0x0, mask=0x3f)
+  access ... -&gt; ACCEPT
+== D: no check at all   -&gt; worst end 4294967296 -&gt; REJECT</code></pre>
+<p>Things to try: change the mask to <code>0x3c</code> and watch the tnum keep alignment while the range says [0, 60]; add a <code>branch_gt(r, 1500)</code> and see the tnum round up to 0x7ff while umax stays 1500; write <code>tnum_or</code> wrongly (e.g. drop <code>&amp; ~mu</code>) and find an input that breaks soundness.</p>
+
+<h3>Part B (Linux box, 25 min): watch the real verifier</h3>
+<pre><code>// idx.bpf.c — clang -O2 -g -target bpf -c idx.bpf.c -o idx.bpf.o
+#include &lt;linux/bpf.h&gt;
+#include &lt;bpf/bpf_helpers.h&gt;
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1);
+         __type(key, __u32); __type(value, char[64]); } counts SEC(".maps");
+SEC("xdp") int idx(struct xdp_md *ctx) {
+    unsigned char *data = (void *)(long)ctx-&gt;data, *end = (void *)(long)ctx-&gt;data_end;
+    if (data + 14 &gt; end) return XDP_PASS;
+    __u32 key = 0; char *v = bpf_map_lookup_elem(&amp;counts, &amp;key);
+    if (!v) return XDP_PASS;
+    __u8 i = data[13] &amp; 63;     /* change to (data[13] &amp; 63) + 1 to see the rejection */
+    v[i]++;
+    return XDP_PASS;
+}
+char LICENSE[] SEC("license") = "GPL";</code></pre>
+<pre><code>sudo bpftool -d prog load idx.bpf.o /sys/fs/bpf/idx   # -d prints the verifier log
+sudo rm /sys/fs/bpf/idx</code></pre>
+<p>Look for the <code>var_off=(0x0; 0x3f)</code> on the masked register and the final <code>processed N insns</code> line. With the <code>+ 1</code> variant, the load fails with an "invalid access to map value" message that quotes value_size 64. Clang may fold or reorder the arithmetic; if the rejection doesn't appear, compile with <code>-O1</code> or inspect with <code>llvm-objdump -d</code>.</p>
+<p class="mini">Part B is untested here (this dive was built on macOS); Part A's output above is real.</p>

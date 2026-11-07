@@ -1,0 +1,8 @@
+<ul>
+<li><b>eBPF bytecode</b>: a small 64-bit RISC instruction set. 11 registers (R0–R10; R10 is a read-only frame pointer), a 512-byte stack, 8-byte instructions. Clang compiles restricted C to it (<code>clang -target bpf</code>). <a href="https://docs.kernel.org/bpf/standardization/instruction-set.html" target="_blank" rel="noopener">ISA spec</a></li>
+<li><b>Hooks</b>: programs attach to events (XDP for packets at the driver, kprobes/tracepoints for tracing, cgroup and LSM hooks for policy). Each hook type gets a different context struct in R1 and a different set of allowed helpers. <a href="https://docs.ebpf.io/linux/program-type/" target="_blank" rel="noopener">program types</a></li>
+<li><b>Maps and helpers</b>: maps are kernel-side key/value stores shared with user space; helpers and kfuncs are kernel functions a program may call, which the verifier trusts. <a href="https://docs.kernel.org/bpf/kfuncs.html" target="_blank" rel="noopener">kfuncs doc</a></li>
+<li><b>Abstract interpretation</b>: run a program on <i>sets</i> of values (described compactly, e.g. as intervals) instead of concrete values, so one run covers every input. Sound means "the set always contains the real value". <a href="https://VBPF.github.io/assets/prevail-paper.pdf" target="_blank" rel="noopener">PREVAIL paper §2</a></li>
+<li><b>Bit-level reasoning</b>: two's-complement wraparound, zero-extension of 32-bit results into 64-bit registers, and why <code>x &amp; 0x3f</code> is always ≤ 63.</li>
+<li><b>JIT</b>: after verification the kernel translates bytecode to native x86-64/arm64 code; there is no runtime bounds check, which is why the static proof has to be right.</li>
+</ul>

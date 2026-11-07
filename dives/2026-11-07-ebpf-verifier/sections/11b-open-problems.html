@@ -1,0 +1,24 @@
+<h3>1. Is the verifier sound? Nobody can say yes.</h3>
+<p>Agni checks the range-analysis operators against their concrete semantics with SMT across kernel versions and reported 5.13–5.19 sound for what it models. But the full verifier (pruning, precision backtracking, liveness, helper models, id tracking, code rewriting) has no machine-checked proof, and CVE-2023-2163 was a pruning bug, outside any operator-level check. <b>Why it's hard:</b> the verifier is ~29k lines of C changing ~200 times a year; a proof would have to track a moving target written in a language without a formal semantics for the kernel's dialect. Competing answers: verify pieces (Agni/NEAT), fuzz against the claimed states (state embedding, OSDI 2024), or stop trusting it (AEE).</p>
+
+<h3>2. Precision vs complexity</h3>
+<p>Every precision gain (relations between registers, path feasibility) costs either per-state work or more states. Relational domains like PREVAIL's handle loops better but are heavier; BCF moves the heavy part to user space but needs an in-kernel proof checker. <b>Contested:</b> whether the kernel should ever depend on an external solver at load time, even an untrusted one.</p>
+
+<h3>3. Should the verifier be the language?</h3>
+<p>The "language–verifier gap": developers write C or Rust with a mental contract from the language, and the verifier enforces a different contract on bytecode, after the compiler has transformed it. Positions:</p>
+<ul>
+<li><b>Keep the verifier, teach it Rust idioms</b> (Starovoitov, LWN 2026): the verifier remains the security boundary; programmer-error checks can move into the compiler.</li>
+<li><b>Drop the verifier, trust safe Rust plus a runtime</b> (Rex, ATC 2025): fewer false rejections, but trusts rustc and needs unsafe in the kernel crate and a runtime watchdog for termination.</li>
+<li><b>Verified compilation</b> (BeePL, 2025): a typed language whose compiler is correct by construction for the properties the verifier cares about.</li>
+</ul>
+
+<h3>4. Unprivileged eBPF</h3>
+<p>Should non-root users be able to load programs at all? Starovoitov and Borkmann argued for a single knob plus <code>CAP_BPF</code>; Lutomirski and Cook argued for locking interfaces down. In practice distros turned it off by default after the 2021 CVE wave. The open question is whether the verifier can ever be trusted enough (plus Spectre mitigations cheap enough) to turn it back on.</p>
+
+<h3>5. Speculation</h3>
+<p>The verifier models architectural execution. Modelling speculative execution would mean exploring mispredicted paths too, multiplying states. Current mitigations are masks and barriers, and each new transient-execution class (type confusion, BHI) found a gap. No one has a verifier that is sound under a speculative semantics at Linux scale.</p>
+
+<h3>6. Diagnostics and repair</h3>
+<p>The verifier reports where the proof failed, not where it was lost. The bpfix study measured how bad that is, and how much it hurts automated repair: three open-weight LLMs (Qwen3.6, GLM 5.2, Qwen2.5) fixed 0–37% of 75 rejection tasks in one shot from the raw log, and 11–21 points more with a localized diagnostic.</p>
+<figure data-fig="bpfixbench"></figure>
+<p>Making the verifier explain itself without bloating it is open; the proposals so far all post-process the log.</p>

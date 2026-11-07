@@ -1,0 +1,23 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cvr{display:grid;grid-template-columns:96px 1fr 62px;gap:8px;align-items:center;margin:6px 0}
+.cvr .tr{height:14px;background:var(--code);border:1px solid var(--line);border-radius:3px;position:relative;overflow:hidden}
+.cvr .tr i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:2px}
+.js .guess.done ~ .cold-viz .cvr .tr i{animation:cvg 1s var(--ease) both;animation-delay:calc(var(--d)*120ms)}
+@keyframes cvg{from{width:0}}
+.cvr b{color:var(--ink);font-variant-numeric:tabular-nums;text-align:right}
+.cvr code{font-size:12px}
+</style>
+<p class="cold-line">Linux will run your code inside its own kernel.</p>
+<p class="cold-line sm">Before it does, one checker must prove, without running a single instruction, that your program can never touch memory it shouldn't, on <em>every possible path</em>. A bug in that checker is a root exploit. How many lines of C is it?</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+<div class="cv-row"><b>Lines of C in the verifier, Linux master (Nov 2026):</b></div>
+<div class="cvr"><code>verifier.c</code><span class="tr"><i style="width:100%;--d:0"></i></span><b>24,331</b></div>
+<div class="cvr"><code>liveness.c</code><span class="tr"><i style="width:11.5%;--d:1"></i></span><b>2,788</b></div>
+<div class="cvr"><code>states.c</code><span class="tr"><i style="width:7.3%;--d:2"></i></span><b>1,767</b></div>
+<div class="cvr"><code>tnum.c</code><span class="tr"><i style="width:1.4%;--d:3"></i></span><b>330</b></div>
+<p class="mini">About 29,000 lines, edited by roughly 200 commits a year. Every soundness bug in them is a potential kernel exploit.</p>
+</div>

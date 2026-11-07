@@ -1,0 +1,14 @@
+<p class="dropcap">Imagine a busy airport that lets outside contractors bring their own robots into the secure zone behind security, to sort bags faster. The airport can't watch every robot every second, and one rogue robot wandering onto a runway would be a disaster. So before any robot gets in, an inspector reads its complete instruction manual and checks one thing: is there <em>any</em> sequence of events, any combination of bag sizes and flight numbers, in which this robot would walk somewhere it isn't allowed, or never stop walking? If the inspector can't rule that out, the robot stays outside. No exceptions, no "it worked in testing."</p>
+<p>The inspector doesn't follow one real day of bags. They follow every possible day at once, using rough notes instead of exact values: "the bag weight is somewhere between 0 and 32 kg", "this flight number is even". When the manual says "if the bag is over 23 kg, take it to the heavy belt", the inspector splits their notes into two worlds, one where the bag is heavy and one where it isn't, and keeps going in both. To stop the worlds multiplying forever, whenever they reach a spot they've already checked with notes that were at least as loose as their current ones, they stop: anything that was safe then is safe now.</p>
+<p>That inspector is the <strong>eBPF verifier</strong>. The robots are small programs people load into the Linux kernel to filter network traffic, trace performance, or enforce security policy, running at full speed with no sandbox around them. The verifier is the only thing standing between those programs and the kernel's memory.</p>
+<h3>Everyday example</h3>
+<p>A network program receives a packet and wants to keep a count of packets per "type", where the type is one byte read from the packet header. It keeps its counters in a small table with 64 slots.</p>
+<ol>
+<li>First it checks the packet is at least 14 bytes long. The inspector notes: "past this check, bytes 0 to 13 exist."</li>
+<li>It reads byte 13. The inspector notes: "this value is some number from 0 to 255; I don't know which."</li>
+<li>It keeps only the lowest 6 bits of that byte. The inspector notes: "now it's some number from 0 to 63."</li>
+<li>It asks for the table. The table might not exist, so the program checks "is it there?" before using it. The inspector notes: "past this check, the table exists."</li>
+<li>It adds one to slot number "type". The inspector checks: the largest possible slot is 63, the table has 64 slots, so this is in bounds on every path. <b>Approved.</b></li>
+</ol>
+<p>If the programmer had written "type + 1" by mistake, the largest possible slot would be 64, one past the end. The inspector would reject the program before it ever ran, even though most real packets would never hit that case.</p>
+<p><strong>Now the same thing, technically.</strong></p>
