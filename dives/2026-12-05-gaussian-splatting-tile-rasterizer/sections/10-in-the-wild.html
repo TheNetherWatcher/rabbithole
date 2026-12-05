@@ -1,0 +1,10 @@
+<div class="grid">
+<div class="gc"><b>graphdeco-inria reference</b>As traced. The side-plane frustum test is commented out; only the near plane (z ≤ 0.2) culls.</div>
+<div class="gc"><b>gsplat</b>Apache-2.0 CUDA kernels behind a Python API; densification strategies as plugins (Default, MCMC, AbsGrad); AccuTile ellipse–tile test. Tile size and sort internals not confirmed from its docs.</div>
+<div class="gc"><b>Taming 3DGS</b>SIGGRAPH Asia 2024, MIT code. Budgeted score-based densification plus a per-splat parallel backward: 4–5× smaller models, faster training.</div>
+<div class="gc"><b>antimatter15/splat</b>WebGL 1. CPU sort in a web worker (~4 sorts/s) while drawing at 60 FPS; quads with per-fragment falloff and hardware blending; no SH.</div>
+<div class="gc"><b>SPZ</b>Niantic, MIT. Quantised, ~10× smaller than PLY; SPZ 4 adds a quality dial and SH degree 4.</div>
+<div class="gc"><b>KHR_gaussian_splatting</b>glTF extension; compression lives in nested extensions.</div>
+<div class="gc"><b>Esri ArcGIS Maps SDK</b>Splat layers with a tunable splat budget.</div>
+</div>
+<p>The common thread: web and mobile viewers don't run the CUDA pipeline. They sort coarsely on the CPU or in a compute shader, often less than once per frame, and let the hardware blender composite quads. That trades occasional order errors for portability.</p>

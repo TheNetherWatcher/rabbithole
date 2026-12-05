@@ -1,0 +1,521 @@
+{
+ "meta": {
+  "title": "3D Gaussian Splatting: tile binning, depth-key radix sort, front-to-back alpha blending with early termination",
+  "short": "3DGS tile rasterizer",
+  "subject": "Computer science",
+  "domain": "Graphics/GPU",
+  "topic": "3D Gaussian Splatting tile rasterizer",
+  "depth": "hard",
+  "date": "2026-12-05"
+ },
+ "hero": "img/hero.svg",
+ "cold_open": "sections/cold-open.html",
+ "story": {
+  "file": "sections/story.html",
+  "kicker": "The whole idea in 9 scrolls",
+  "title": "How one global sort made photoreal 3D scenes 2000× faster"
+ },
+ "tldr": "3DGS draws a scene as millions of soft 3D Gaussians. Each frame it projects them to ellipses, copies each into every <b>16×16 tile</b> it touches with a key of <b>tile id ≪ 32 | depth</b>, radix-sorts all copies once, then blends each tile front to back and <b>stops a pixel at T &lt; 10⁻⁴</b>.",
+ "why": "<b>Why it matters:</b> it took radiance fields from 0.06 to 134 FPS at matching quality, and the sort-and-blend pipeline is now what viewers, file formats and the 2025 research frontier are all built around.",
+ "stats": [
+  {
+   "v": "134 FPS",
+   "l": "Mip-NeRF360 scenes, A6000 (was 0.06)"
+  },
+  {
+   "v": "16×16",
+   "l": "pixels per tile = one thread block"
+  },
+  {
+   "v": "15.7×",
+   "l": "sort pairs per Gaussian (sim, 16 px)"
+  },
+  {
+   "v": "10⁻⁴",
+   "l": "transmittance where a pixel stops"
+  },
+  {
+   "v": "734 MB",
+   "l": "average scene size, the price"
+  }
+ ],
+ "cards": [
+  {
+   "id": "plain",
+   "kicker": "In everyday words",
+   "title": "Stickers on a window, nearest first",
+   "visual": "img/plain.svg",
+   "brief": "<p>Millions of soft, see-through coloured blobs. Cut the screen into small squares, list each blob in every square it touches, sort each list near to far, paint front to back, and stop once a pixel is opaque.</p>",
+   "file": "sections/00-plain.html",
+   "group": "Plain English",
+   "tone": "plain"
+  },
+  {
+   "id": "ctx",
+   "kicker": "§1 · Prerequisites",
+   "title": "Six things to know first",
+   "visual": "img/ctx.svg",
+   "brief": "<ul><li><b>Radiance fields</b>: scenes learned from posed photos.</li><li><b>Alpha compositing</b>: C = Σ cαT, order matters.</li><li><b>Covariance</b>: the 3×3 matrix that shapes a blob; projected, a 2×2 ellipse.</li></ul>",
+   "file": "sections/01-context.html",
+   "group": "Context"
+  },
+  {
+   "id": "world",
+   "kicker": "§1b · Real-world context",
+   "title": "From research code to a glTF standard in three years",
+   "visual": "img/world.svg",
+   "brief": "<p>Reference CUDA code (research-only), <b>gsplat</b> (Apache-2.0), WebGL viewers, Niantic's <b>SPZ</b>, and <code>KHR_gaussian_splatting</code> in glTF (2026). You touch <code>train.py</code> flags or one <code>gsplat.rasterization</code> call; the tiles are hidden.</p>",
+   "file": "sections/01b-real-world.html"
+  },
+  {
+   "id": "onel",
+   "kicker": "§2 · The one-liner",
+   "title": "\"Sort and alpha-blend\" hides five things",
+   "visual": "img/onel.svg",
+   "brief": "<p>The sort is over (tile, Gaussian) copies, not Gaussians. Order is per centre and per tile, not per pixel. Projection is a linear approximation plus a fixed blur. Early exit carries the speed. And it all has to run backwards for training.</p>",
+   "file": "sections/02-one-liner.html",
+   "group": "Technical deep dive"
+  },
+  {
+   "id": "problem",
+   "kicker": "§3 · The problem",
+   "title": "Best quality in 2022 meant 17 seconds per frame",
+   "visual": "img/problem.svg",
+   "brief": "<p>Ray-marched radiance fields query a network hundreds of times per pixel: Mip-NeRF360 rendered at <b>0.06 FPS</b>. Point splatting was fast but needed per-pixel order, and training needs gradients for every contributor, uncapped.</p>",
+   "file": "sections/03-problem.html"
+  },
+  {
+   "id": "model",
+   "kicker": "§4 · Mental model",
+   "title": "A print shop with 16×16 work stations",
+   "visual": "img/model.svg",
+   "brief": "<p>Copy each transparency sheet to every station it overlaps, stamp \"station, distance\", sort all copies once, then each station's 256 workers paint near to far. Breaks: one distance stamp per sheet, and workers wait for each other.</p>",
+   "file": "sections/04-mental-model.html"
+  },
+  {
+   "id": "mech",
+   "kicker": "§5 · Mechanism, traced",
+   "title": "Five kernels: project, duplicate, sort, range, blend",
+   "visual": "img/mech.svg",
+   "brief": "<p>G7 gets a 24 px radius, touches <b>9 tiles</b>, becomes 9 keys <code>tile ≪ 32 | depth bits</code>. After one radix sort, pixel (40, 20) blends red, yellow, blue, grey: T 1 → 0.4 → 0.2 → 0.02 → 0.0002, then stops.</p><p class=\"mini\">Step-through inside.</p>",
+   "file": "sections/05-mechanism.html",
+   "guess": "dup"
+  },
+  {
+   "id": "math",
+   "kicker": "§6 · The math",
+   "title": "An affine guess at perspective, and a provable early exit",
+   "visual": "img/math.svg",
+   "brief": "<p>Σ = RSSᵀRᵀ stays valid; Σ′ = JWΣWᵀJᵀ linearises perspective. Compositing is NeRF's volume rendering, discretised. Stopping at T &lt; 10⁻⁴ changes an 8-bit pixel by under <b>0.03 levels</b>. ∂C/∂α divides by 1 − α: hence the 0.99 clamp.</p><p class=\"mini\">Blending explorer inside.</p>",
+   "file": "sections/06-math.html"
+  },
+  {
+   "id": "why",
+   "kicker": "§7 · Why it works",
+   "title": "Coarse global sort, fine local blend",
+   "visual": "img/why.svg",
+   "brief": "<p>One radix sort produces every tile's depth-ordered list at once; each tile streams its list through shared memory with no atomics. Remove tiles, duplication, depth bits, early exit or the α clamp and it breaks.</p>",
+   "file": "sections/07-why-it-works.html"
+  },
+  {
+   "id": "knobs",
+   "kicker": "§8 · Knobs & alternatives",
+   "title": "Tile size moves overhead, never the real work",
+   "visual": "img/knobs.svg",
+   "brief": "<p>In the simulator, 8 → 32 px tiles cut sort pairs from <b>49.9× to 5.8×</b> the Gaussian count, but raise Gaussians visited per pixel from 154 to 287. Blended stays ~58. Alternatives: per-pixel resorting, sort-free blending, ray tracing, hardware raster.</p>",
+   "file": "sections/08-knobs.html"
+  },
+  {
+   "id": "breaks",
+   "kicker": "§9 · Where it breaks",
+   "title": "Popping, bloat, giants, and a heavy file",
+   "visual": "img/breaks.svg",
+   "brief": "<p>One depth per Gaussian → order flips on rotation. Fixed 0.3 px² blur → zoom artifacts. Linear projection → fisheye fails. Near-camera Gaussians flood the sort. An average Mip-NeRF360 scene weighs <b>734 MB</b>.</p>",
+   "file": "sections/09-where-it-breaks.html",
+   "guess": "mem"
+  },
+  {
+   "id": "wild",
+   "kicker": "§10 · In the wild",
+   "title": "Web viewers sort on the CPU and let hardware blend",
+   "visual": "img/wild.svg",
+   "brief": "<p>gsplat reimplements the CUDA path under Apache-2.0. WebGL viewers sort in a worker ~4×/s while drawing at 60 FPS. Taming 3DGS budgets Gaussians for 4–5× smaller models. SPZ shrinks files ~10×.</p>",
+   "file": "sections/10-in-the-wild.html"
+  },
+  {
+   "id": "frontier",
+   "kicker": "§11 · Frontier",
+   "title": "Sorting is still the baseline everyone benchmarks against",
+   "visual": "img/frontier.svg",
+   "brief": "<p>StopThePop (per-pixel resort), 3DGRT and 3DGUT (ray tracing, distorted cameras), sort-free weighted sums (1.23× mobile), StochasticSplats (<b>&gt;4×</b>, noisy), hardware raster (3.07×), HAC++ (&gt;100× smaller).</p>",
+   "file": "sections/11-frontier.html",
+   "group": "Research edge",
+   "guess": "stochspeed"
+  },
+  {
+   "id": "open",
+   "kicker": "§11b · Open problems",
+   "title": "Exact order at the price of one sort",
+   "visual": "img/open.svg",
+   "brief": "<p>No method is exact per pixel and as cheap as one global sort. Also open: LOD plus anti-aliasing without popping, a theory of densification, one compression standard, a popping metric.</p>",
+   "file": "sections/11b-open-problems.html"
+  },
+  {
+   "id": "lineage",
+   "kicker": "§12 · Lineage",
+   "title": "Westover's footprints (1990) → glTF splats (2026)",
+   "visual": "img/lineage.svg",
+   "brief": "<p>Splatting → EWA splatting (2001) → NeRF (2020) → 3DGS (2023) → anti-aliasing, pop-free, ray-traced and sort-free variants (2024–25) → a standard format (2026).</p>",
+   "file": "sections/12-lineage.html"
+  },
+  {
+   "id": "hands",
+   "kicker": "§13 · Hands-on",
+   "title": "Run the tile rasterizer on your CPU",
+   "visual": "img/hands.svg",
+   "brief": "<p><code>python3 splat_sim.py</code>: 4000 Gaussians → 62 604 sort pairs at 16 px tiles (<b>15.7×</b>), ~193 visited but ~58 blended per pixel. Then break early exit and watch work climb.</p>",
+   "file": "sections/13-hands-on.html",
+   "group": "Practice & self-test"
+  },
+  {
+   "id": "quiz",
+   "builtin": "quiz",
+   "kicker": "§14 · Question ladder",
+   "title": "Test yourself",
+   "visual": "img/quiz.svg",
+   "brief": "<p>21 questions from the key layout to open problems. Reveal, then mark ✓ or ✗.</p>"
+  },
+  {
+   "id": "next",
+   "kicker": "§15 · Go deeper next",
+   "title": "Three dives that build on this",
+   "visual": "img/next.svg",
+   "brief": "<p>Mip-Splatting's frequency limits · ray-traced particles (3DGRT/3DGUT) · densification as MCMC.</p>",
+   "file": "sections/15-go-deeper.html",
+   "group": "Further"
+  },
+  {
+   "id": "sources",
+   "kicker": "Sources",
+   "title": "Papers, code and docs",
+   "visual": "img/sources.svg",
+   "brief": "<p>21 papers, 9 code/doc references, 3 articles, plus what I couldn't verify.</p>",
+   "file": "sections/99-sources.html"
+  }
+ ],
+ "guesses": {
+  "cold": {
+   "q": "Mip-NeRF360 drew 0.06 frames per second. How many frames per second did 3D Gaussian Splatting reach on the same scenes?",
+   "min": 0,
+   "max": 300,
+   "step": 1,
+   "unit": " FPS",
+   "answer": 134,
+   "start": 20,
+   "tol": 20,
+   "reveal": "<p><b>134 FPS</b> on an A6000 (paper Table 1), with better SSIM and LPIPS than Mip-NeRF360 and training in ~41 minutes instead of ~48 hours.</p>"
+  },
+  "dup": {
+   "q": "4000 random Gaussians on a 256×256 image, 16×16-pixel tiles. How many key/value pairs does the radix sort see?",
+   "options": [
+    "4,000",
+    "~16,000",
+    "~63,000",
+    "~1,000,000"
+   ],
+   "answer": 2,
+   "reveal": "<p><b>62 604</b> in the simulator: each Gaussian is copied into every tile its 3σ box touches, <b>15.7×</b> on average.</p>"
+  },
+  "stopguess": {
+   "q": "A pixel stops once transmittance T drops below 10⁻⁴. At most how much can everything behind it change the 8-bit output?",
+   "options": [
+    "Under 0.03 of one level",
+    "About 1 level",
+    "About 25 levels",
+    "Unbounded"
+   ],
+   "answer": 0,
+   "reveal": "<p><b>Under 0.03 of one level.</b> Remaining contribution ≤ T·max colour &lt; 10⁻⁴, and 10⁻⁴ × 255 = 0.0255.</p>"
+  },
+  "mem": {
+   "q": "How much does an average Mip-NeRF360 scene take as a trained 3DGS model?",
+   "min": 0,
+   "max": 1500,
+   "step": 10,
+   "unit": " MB",
+   "answer": 734,
+   "start": 100,
+   "tol": 100,
+   "reveal": "<p><b>734 MB</b> (paper Table 1), about 3 million Gaussians at 236 bytes. Mip-NeRF360's network was 8.6 MB.</p>"
+  },
+  "shbytes": {
+   "q": "Each Gaussian is 236 bytes (59 floats). How many of those bytes are the higher-order spherical-harmonic colour coefficients?",
+   "min": 0,
+   "max": 236,
+   "step": 4,
+   "unit": " B",
+   "answer": 180,
+   "start": 60,
+   "tol": 16,
+   "reveal": "<p><b>180 bytes</b>: 15 coefficients × 3 colour channels × 4 bytes. Position, scale, rotation, opacity and base colour together are only 56. That's why compressed formats attack SH first.</p>"
+  },
+  "stochspeed": {
+   "q": "StochasticSplats drops sorting entirely and uses random per-sample transparency. How fast is it vs sorted rasterization?",
+   "options": [
+    "Slower",
+    "About the same",
+    "About 1.2×",
+    "More than 4×"
+   ],
+   "answer": 3,
+   "reveal": "<p><b>More than 4×</b> (ICCV 2025 abstract), at 1 sample per pixel with Monte Carlo noise cleaned up by TAA.</p>"
+  }
+ },
+ "questions": [
+  {
+   "type": "Mechanism",
+   "q": "What exactly is in the 64-bit key, and why does sorting it give per-tile depth order?",
+   "a": "High 32 bits: tile id (ty·tiles_x + tx). Low 32 bits: the raw IEEE bits of the centre's view-space z. Sorting by the whole key groups by tile first, then orders by depth inside a tile, since positive floats compare like unsigned ints.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "Why does each pixel thread load Gaussians cooperatively into shared memory in batches of 256?",
+   "a": "All pixels in a tile walk the same list. Loading each Gaussian once into shared memory (one per thread) and reusing it 256 times turns 256 global reads into one, and a block barrier per batch keeps them in step.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "What are the two different thresholds (1/255 and 10⁻⁴), and what does each do?",
+   "a": "α < 1/255: skip this Gaussian for this pixel (invisible contribution). T·(1−α) < 10⁻⁴: stop this pixel; anything behind adds < 0.03 of an 8-bit level.",
+   "sec": "math"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How does the backward pass know the transmittance before each Gaussian without storing it?",
+   "a": "Forward stores final T and the index of the last contributor. Backward walks back to front and recovers T_i = T_{i+1}/(1−α_i), recomputing α_i from the Gaussian parameters.",
+   "sec": "mech"
+  },
+  {
+   "type": "Mechanism",
+   "q": "How is the 3σ radius computed, and why does it use the larger eigenvalue?",
+   "a": "Eigenvalues of the 2×2 covariance: λ = m ± √(m²−det). The larger one is the variance along the long axis, so 3√λ_max bounds the ellipse at 3σ in every direction; the code takes the ceiling and uses a square box.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why sort once globally instead of once per tile?",
+   "a": "One huge radix sort is bandwidth-bound and fully parallel; thousands of small per-tile sorts would have uneven sizes and poor occupancy. The tile id in the key makes the global sort produce all per-tile orders at once.",
+   "sec": "why"
+  },
+  {
+   "type": "Why",
+   "q": "Why parameterise Σ as R S Sᵀ Rᵀ instead of learning Σ directly?",
+   "a": "Gradient steps on raw Σ can make it non-PSD (not a valid covariance). R S Sᵀ Rᵀ is PSD by construction, and exp-activated scales stay positive.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why is α clamped at 0.99?",
+   "a": "The backward pass divides by (1−α); with α near 1 that explodes. 0.99 bounds the divisor at 0.01.",
+   "sec": "math"
+  },
+  {
+   "type": "Why",
+   "q": "Why only sort 32 + ⌈log₂ tiles⌉ bits?",
+   "a": "Radix sort cost scales with key bits. Only the tile bits that can be non-zero plus the 32 depth bits carry information.",
+   "sec": "mech"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What happens to sort cost and per-pixel work at 8×8 vs 32×32 tiles?",
+   "a": "Smaller tiles: more duplicated pairs (sim: 49.9× at 8px) but fewer irrelevant Gaussians walked per pixel (154). Larger: fewer pairs (5.8× at 32px) but each pixel visits more (287). Blended count is unchanged (~58).",
+   "sec": "knobs"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if you removed the +0.3 dilation?",
+   "a": "Sub-pixel Gaussians fall between pixel centres and flicker/alias; tiny determinants make the conic unstable. With it, they bloat when zoomed in. Mip-Splatting replaces it.",
+   "sec": "math"
+  },
+  {
+   "type": "Counterfactual",
+   "q": "What if you sorted by distance to camera centre instead of view-space z?",
+   "a": "Radial distance is rotation-invariant, so rotating the camera in place doesn't change the order; that reduces rotation popping, but order still changes on translation and is still per Gaussian, not per pixel.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Construct two Gaussians and a camera move that causes popping.",
+   "a": "Two large overlapping, elongated Gaussians at nearly equal centre depth, one tilted toward the camera. Rotate so their centre depths swap: every pixel in the overlap flips blend order in one frame.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "How would you make a scene that destroys frame time through load imbalance?",
+   "a": "Pack thousands of low-opacity Gaussians into one tile's region so no pixel saturates early; the block walks the whole list while other blocks finish instantly.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Adversarial",
+   "q": "Why might a single near-camera Gaussian cost more than thousands of distant ones?",
+   "a": "Its radius in pixels is huge, so it is duplicated into hundreds of tiles (sort cost) and loaded by every one of those blocks.",
+   "sec": "breaks"
+  },
+  {
+   "type": "Connection",
+   "q": "How is 3DGS compositing the same equation as NeRF's volume rendering?",
+   "a": "Discretising the emission–absorption integral gives C = Σ T_i(1−e^{−σ_iδ_i})c_i; setting α_i = 1−e^{−σ_iδ_i} gives exactly C = Σ c_iα_iT_i.",
+   "sec": "math"
+  },
+  {
+   "type": "Connection",
+   "q": "How does this pipeline resemble GPU tiled deferred lighting or binning rasterizers?",
+   "a": "Like tiled lighting and mobile binning GPUs, it bins primitives into screen tiles first, then processes each tile from fast on-chip memory.",
+   "sec": "model"
+  },
+  {
+   "type": "Connection",
+   "q": "How does 3DGUT change the pipeline, and which stages stay the same?",
+   "a": "It replaces the EWA projection (Jacobian) with sigma points pushed through the exact camera model and evaluates the particle response in 3D. Binning, sort and blending stay.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "Can you get exact per-pixel order at the cost of one global sort?",
+   "a": "Open. StopThePop adds per-pixel local resorting at small cost; ray tracing gets exact order at higher cost; sort-free methods change the image model.",
+   "sec": "open"
+  },
+  {
+   "type": "Open",
+   "q": "Is stochastic transparency's noise acceptable for production, given TAA?",
+   "a": "Open. At 1 SPP it is noisy; TAA helps for static scenes but ghosts with motion.",
+   "sec": "frontier"
+  },
+  {
+   "type": "Open",
+   "q": "What is the right metric for popping?",
+   "a": "Open. FLIP between consecutive frames is used, but there's no standard temporal benchmark.",
+   "sec": "open"
+  }
+ ],
+ "figures": {
+  "pipeline": {
+   "file": "img/fig/3dgs-fig2-pipeline.png",
+   "caption": "The whole system: SfM points become Gaussians; projection and the differentiable tile rasterizer render an image; gradients flow back and density control adds or removes Gaussians.",
+   "source": {
+    "cite": "Kerbl et al., \"3D Gaussian Splatting for Real-Time Radiance Field Rendering\", SIGGRAPH 2023",
+    "url": "https://arxiv.org/abs/2308.04079",
+    "figure": "Fig. 2"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "aniso": {
+   "file": "img/fig/3dgs-fig10-aniso-ablation.png",
+   "caption": "Same scenes trained with round (isotropic) Gaussians vs free-to-stretch ones: thin leaves and wheel detail blur without anisotropy.",
+   "source": {
+    "cite": "Kerbl et al., \"3D Gaussian Splatting for Real-Time Radiance Field Rendering\", SIGGRAPH 2023",
+    "url": "https://arxiv.org/abs/2308.04079",
+    "figure": "Fig. 10"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "keys": {
+   "original": true,
+   "file": "img/fig/own-key-layout.svg",
+   "caption": "The 64-bit key: tile id in the high word, raw float bits of view depth in the low word. Sorting the key sorts by tile, then by depth.",
+   "source": {
+    "cite": "graphdeco-inria diff-gaussian-rasterization, rasterizer_impl.cu (duplicateWithKeys)",
+    "url": "https://github.com/graphdeco-inria/diff-gaussian-rasterization"
+   }
+  },
+  "taming": {
+   "file": "img/fig/taming-fig3-runtime.png",
+   "caption": "Training iteration time split into forward, backward and optimizer step for original 3DGS (left) and Taming 3DGS (right): the forward rasterizer is the small part.",
+   "source": {
+    "cite": "Mallick et al., \"Taming 3DGS\", SIGGRAPH Asia 2024",
+    "url": "https://arxiv.org/abs/2406.15643",
+    "figure": "Fig. 3 (left)"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "ut": {
+   "file": "img/fig/3dgut-fig1-ewa-vs-ut.png",
+   "caption": "Three ways to project a 3D Gaussian: Monte Carlo (accurate, slow), EWA linearisation (what 3DGS does; mean and covariance drift) and the unscented transform (sigma points through the exact camera).",
+   "source": {
+    "cite": "Wu et al., \"3DGUT\", CVPR 2025",
+    "url": "https://arxiv.org/abs/2412.12507",
+    "figure": "Fig. 1"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "densify": {
+   "file": "img/fig/3dgs-fig4-densify.png",
+   "caption": "Adaptive density control: clone a small Gaussian where geometry is under-covered, split a large one that over-covers it.",
+   "source": {
+    "cite": "Kerbl et al., \"3D Gaussian Splatting for Real-Time Radiance Field Rendering\", SIGGRAPH 2023",
+    "url": "https://arxiv.org/abs/2308.04079",
+    "figure": "Fig. 4"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "pop": {
+   "file": "img/fig/stochsplat-fig3-popping.png",
+   "caption": "Why popping happens: sorting by each Gaussian's centre depth flips the order of two overlapping Gaussians when the camera moves from A to B (left); ordering along each ray does not (right).",
+   "source": {
+    "cite": "Kheradmand et al., \"StochasticSplats\", ICCV 2025",
+    "url": "https://arxiv.org/abs/2503.24366",
+    "figure": "Fig. 3"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "stoch": {
+   "file": "img/fig/stochsplat-fig1-blend-vs-stochastic.png",
+   "caption": "Alpha blending (left) vs stochastic transparency (right) for two overlapping Gaussians: random per-sample survival with a depth test replaces sorting, at the cost of noise.",
+   "source": {
+    "cite": "Kheradmand et al., \"StochasticSplats\", ICCV 2025",
+    "url": "https://arxiv.org/abs/2503.24366",
+    "figure": "Fig. 1"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "stochtime": {
+   "file": "img/fig/stochsplat-fig7-timings.png",
+   "caption": "Render time vs resolution on an RTX 3090: stochastic 1-SPP stays near 2.6–3.3 ms; CUDA alpha blending is slower, and its best tile size changes with resolution.",
+   "source": {
+    "cite": "Kheradmand et al., \"StochasticSplats\", ICCV 2025",
+    "url": "https://arxiv.org/abs/2503.24366",
+    "figure": "Fig. 7"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "wsr": {
+   "file": "img/fig/wsr-fig1-sortfree-pipeline.png",
+   "caption": "3DGS needs tiling, replication, sorting and ordered blending (top); weighted-sum rendering only computes a per-Gaussian weight and adds (bottom).",
+   "source": {
+    "cite": "Hou et al., \"Sort-free Gaussian Splatting via Weighted Sum Rendering\", ICLR 2025",
+    "url": "https://arxiv.org/abs/2410.18931",
+    "figure": "Fig. 1"
+   },
+   "modified": "rendered from the paper source and recompressed",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  }
+ }
+}

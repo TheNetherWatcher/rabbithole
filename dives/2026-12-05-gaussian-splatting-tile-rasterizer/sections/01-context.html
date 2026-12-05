@@ -1,0 +1,8 @@
+<ul>
+<li><b>Radiance field / novel-view synthesis</b>: learn a scene from photos with known camera poses, then render new viewpoints. NeRF (2020) queries a neural network along rays and is slow. <a href="https://arxiv.org/abs/2308.04079" target="_blank" rel="noopener">3DGS §2</a></li>
+<li><b>Structure-from-Motion (SfM)</b>: COLMAP recovers camera poses and a sparse point cloud; 3DGS starts from those points.</li>
+<li><b>Alpha compositing</b>: C = Σ c<sub>i</sub>α<sub>i</sub>T<sub>i</sub>, transmittance T<sub>i</sub> = Π<sub>j&lt;i</sub>(1−α<sub>j</sub>). Order matters.</li>
+<li><b>Covariance</b>: a 3×3 positive semi-definite matrix Σ that stretches and rotates a blob; projected, it becomes a 2×2 ellipse.</li>
+<li><b>GPU basics</b>: thread blocks share fast on-chip memory; CUB radix sort runs near memory bandwidth; atomics are slow under contention.</li>
+<li><b>Splatting</b>: project each primitive's footprint onto the screen instead of marching rays. <a href="https://history.siggraph.org/?p=122081" target="_blank" rel="noopener">Westover 1990</a>, <a href="https://www.cs.umd.edu/~zwicker/publications/EWASplatting-TVCG02.pdf" target="_blank" rel="noopener">Zwicker et al., EWA splatting</a>.</li>
+</ul>

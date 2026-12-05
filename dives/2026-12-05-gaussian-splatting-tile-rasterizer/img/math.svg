@@ -1,0 +1,1 @@
+<svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><path d="M10 85 C 50 85 60 15 80 15 C 100 15 110 85 150 85" class="s-acc" fill="none" stroke-width="2.5"/><line x1="80" y1="15" x2="80" y2="88" class="s-mute" stroke-dasharray="3 3"/><text x="96" y="30" class="t-mute">e^(−½dᵀΣ⁻¹d)</text></svg>

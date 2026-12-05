@@ -1,0 +1,13 @@
+<p><code>splat_sim.py</code> (in this dive's folder; needs numpy) is a CPU replica of the forward pass: 4000 random projected Gaussians on a 256×256 image, 3σ radius, tile rectangle, 64-bit <code>(tile ≪ 32) | depth bits</code> keys, sort, tile ranges, and front-to-back blending with the CUDA constants (α ≤ 0.99, skip &lt; 1/255, stop at T &lt; 10⁻⁴, tile-wide exit).</p>
+<pre><code>$ python3 splat_sim.py
+tile  8px: 4000 Gaussians -&gt; 199557 sort pairs (49.9x duplication); per pixel: visited 154.0, blended 58.3
+tile 16px: 4000 Gaussians -&gt;  62604 sort pairs (15.7x duplication); per pixel: visited 193.4, blended 58.4
+tile 32px: 4000 Gaussians -&gt;  23109 sort pairs (5.8x duplication); per pixel: visited 286.8, blended 58.4
+wrote splat_sim.ppm (16px tiles)</code></pre>
+<h3>Try</h3>
+<ol>
+<li>Set <code>T_STOP = 0</code>: "visited" climbs, since no pixel ever stops early.</li>
+<li>Change the scale range to 1–40 px: duplication explodes with the square of the radius.</li>
+<li>Swap two overlapping Gaussians' depths and diff the PPM images: that's popping.</li>
+<li>Replace the square box with an exact ellipse–tile test and count how many pairs disappear.</li>
+</ol>

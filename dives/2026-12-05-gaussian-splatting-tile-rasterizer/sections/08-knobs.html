@@ -1,0 +1,27 @@
+<table>
+<tr><th>Knob</th><th>Default</th><th>Tradeoff</th></tr>
+<tr><td>Tile size</td><td>16×16 (256 threads)</td><td>Smaller → more duplicated pairs; larger → more wasted per-pixel iterations</td></tr>
+<tr><td>Depth key</td><td>32-bit float view z of centre</td><td>Cheap; wrong per-pixel order for big overlapping Gaussians</td></tr>
+<tr><td>Cut-off</td><td>3σ, square box</td><td>Larger → more pairs; smaller → clipped tails</td></tr>
+<tr><td>α skip / clamp</td><td>1/255, 0.99</td><td>Speed vs faint detail; backward stability</td></tr>
+<tr><td>Stop threshold</td><td>T &lt; 10⁻⁴</td><td>Lower → more work, no visible gain</td></tr>
+<tr><td>Dilation</td><td>+0.3 px²</td><td>Anti-flicker vs zoom-dependent bloat</td></tr>
+<tr><td>SH degree</td><td>3 (48 colour coefficients)</td><td>45 "rest" coefficients are 180 of 236 bytes per Gaussian</td></tr>
+<tr><td>Densification</td><td>every 100 iters, 500–15k, grad &gt; 2·10⁻⁴</td><td>Gaussian count and memory vs quality; floaters</td></tr>
+</table>
+<p>Tile size, measured with the hands-on simulator (4000 Gaussians, 256×256): blended work is fixed at ~58 Gaussians per pixel; only overhead moves.</p>
+<table>
+<tr><th>Tile</th><th>Sort pairs</th><th>Duplication</th><th>Visited per pixel</th></tr>
+<tr><td>8 px</td><td>199 557</td><td>49.9×</td><td>154</td></tr>
+<tr><td>16 px</td><td>62 604</td><td>15.7×</td><td>193</td></tr>
+<tr><td>32 px</td><td>23 109</td><td>5.8×</td><td>287</td></tr>
+</table>
+<h3>Alternatives</h3>
+<ul>
+<li><b>Per-pixel resorting</b> (StopThePop, SIGGRAPH 2024): local hierarchical sort inside tiles. No popping; ~4% slower per Gaussian but needs about half as many (authors' numbers).</li>
+<li><b>Order-independent / sort-free</b>: weighted-sum rendering (ICLR 2025, 1.23× on mobile) and stochastic transparency (StochasticSplats, ICCV 2025, &gt;4×, noisy at low samples).</li>
+<li><b>Ray tracing</b> (3DGRT, SIGGRAPH Asia 2024): BVH over particle proxies; exact per-ray order, reflections, refraction; slower.</li>
+<li><b>Hardware raster</b> (Yuan et al. 2025): fragment shaders + programmable blending; 3.07× forward+backward on RTX 4080 in fp16.</li>
+<li><b>2D Gaussians</b> (2DGS, SIGGRAPH 2024): flat disks with ray–splat intersection for consistent geometry.</li>
+</ul>
+<p>Sorted tile rasterization won because it is simple, nearly exact for small splats, and built from CUB primitives that already run near memory bandwidth.</p>

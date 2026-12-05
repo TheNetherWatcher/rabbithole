@@ -1,0 +1,9 @@
+<blockquote>"3DGS rasterizes millions of Gaussians in real time by sorting them and alpha-blending."</blockquote>
+<p>That sentence hides five things:</p>
+<ol>
+<li><b>The sort is per (tile, Gaussian) pair</b>, not per Gaussian. Each Gaussian is copied into every tile it overlaps, so the sort is 5–50× larger than the Gaussian count.</li>
+<li><b>The order is approximate.</b> One depth per Gaussian (its centre) and one order per tile. Large overlapping Gaussians can blend in the wrong per-pixel order: popping.</li>
+<li><b>The projection is approximate.</b> A first-order Taylor expansion of perspective plus a fixed 0.3 px² blur; both break at wide FOV and under zoom.</li>
+<li><b>Early termination is what makes it fast.</b> A pixel stops at T &lt; 10⁻⁴; a tile stops when all 256 pixels have.</li>
+<li><b>It has to run backwards.</b> Training needs gradients through the blend with no per-pixel lists stored, which is why α is clamped at 0.99.</li>
+</ol>

@@ -1,0 +1,25 @@
+<div class="callout tip"><b>Verdict from the research:</b> sorted tile rasterization is still the default. Every sort-free paper benchmarks against it and trades quality or noise for speed.</div>
+<table>
+<tr><th>Work</th><th>Venue</th><th>Contribution</th></tr>
+<tr><td><a href="https://arxiv.org/abs/2402.00525" target="_blank" rel="noopener">StopThePop</a></td><td>SIGGRAPH 2024</td><td>Hierarchical per-pixel resorting; pop-free, ~4% slower per Gaussian</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2407.07090" target="_blank" rel="noopener">3DGRT</a></td><td>SIGGRAPH Asia 2024</td><td>Ray-traced particles via BVH on RT cores; secondary rays</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2412.12507" target="_blank" rel="noopener">3DGUT</a></td><td>CVPR 2025</td><td>Unscented-transform projection: fisheye, rolling shutter, still raster</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2410.18931" target="_blank" rel="noopener">Sort-free WSR</a></td><td>ICLR 2025</td><td>Weighted-sum blending, no sort; 1.23× on mobile GPU</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2503.24366" target="_blank" rel="noopener">StochasticSplats</a></td><td>ICCV 2025</td><td>Stochastic transparency, no sort; &gt;4× faster</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2505.18764" target="_blank" rel="noopener">HW raster for 3DGS</a></td><td>2025</td><td>Fragment shaders + programmable blending; 3.07× fwd+bwd, fp16</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2508.03180" target="_blank" rel="noopener">Duplex-GS</a></td><td>2025 (sub. TCSVT)</td><td>Proxy-guided OIT; 52–87% less sort overhead</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2603.11531" target="_blank" rel="noopener">Mobile-GS</a></td><td>ICLR 2026 (per search)</td><td>Depth-aware OIT + compression for phones</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2403.14530" target="_blank" rel="noopener">HAC</a> / <a href="https://arxiv.org/abs/2501.12255" target="_blank" rel="noopener">HAC++</a></td><td>ECCV 2024 / 2025</td><td>Context entropy coding; &gt;75× / &gt;100× smaller</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2311.16493" target="_blank" rel="noopener">Mip-Splatting</a></td><td>CVPR 2024</td><td>Alias-free zoom via 3D smoothing + 2D Mip filter</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2505.23158" target="_blank" rel="noopener">LODGE</a></td><td>NeurIPS 2025</td><td>Level of detail for large scenes on small devices</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2406.15643" target="_blank" rel="noopener">Taming 3DGS</a>, 3DGS-MCMC</td><td>SIGGRAPH Asia / NeurIPS 2024</td><td>Budgeted / principled densification</td></tr>
+</table>
+<h3>Dissection 1: 3DGUT</h3>
+<p>EWA linearises the camera at the mean, which gets both the mean and the covariance wrong when the camera is strongly nonlinear. 3DGUT picks 2·3 + 1 sigma points on Σ's principal axes, pushes each through the <i>exact</i> camera model (including per-row rolling-shutter poses), and fits a 2D mean and covariance to the results. Binning, sort and blend stay unchanged, so speed stays raster-class; the particle response is evaluated in 3D along the ray so the result matches 3DGRT, enabling hybrid raster + traced secondary rays. Limit: the footprint is still approximated as one Gaussian.</p>
+<h3>Dissection 2: StochasticSplats</h3>
+<p>Instead of sorting, each pixel draws S samples; per sample, each Gaussian is kept with probability α and a depth test keeps the nearest survivor. The average over samples is an unbiased estimate of the alpha-blended colour, and the depth test is per fragment, so there's no popping. It runs in OpenGL with hardware depth testing.</p>
+<div class="fig-pair"><figure data-fig="stoch"></figure><figure data-fig="stochtime"></figure></div>
+<p>Right: across render resolutions from 1/2 to 1/32, stochastic rendering at 1 sample per pixel stays near 2.6–3.3 ms on an RTX 3090, while CUDA alpha blending never drops below ~7 ms. Note the alpha-blending curves: the best tile size (4, 8 or 16 px) shifts with resolution, the same duplication-vs-waste tradeoff as §8. The cost of going stochastic is Monte Carlo noise at low sample counts (they add TAA) and a fine-tuning step.</p>
+<h3>Dissection 3: sort-free weighted sums</h3>
+<p>C = Σ α<sub>i</sub>w(d<sub>i</sub>)c<sub>i</sub> (normalised), with a learned depth weight w. Addition commutes, so no order is needed, and the tiling/replication/sorting stages disappear. It needs retraining, and quality is "competitive", not equal.</p>
+<figure data-fig="wsr"></figure>

@@ -1,0 +1,59 @@
+<h3>6.1 Why Σ = R S Sᵀ Rᵀ</h3>
+<div class="eq">Σ = (R S)(R S)ᵀ, &nbsp; S = diag(e<sup>s</sup>), &nbsp; R = R(q/‖q‖), &nbsp; α = σ(o)<small>→ in plain terms: store "how stretched" and "which way", never the raw matrix; any M Mᵀ is positive semi-definite, so every gradient step stays a valid ellipsoid.</small></div>
+<p>Optimising Σ's entries directly lets updates leave the PSD cone (negative variances). exp keeps scales positive; the sigmoid keeps opacity in (0, 1).</p>
+<h3>6.2 Projecting a Gaussian (EWA)</h3>
+<p>Perspective maps a camera-space point t = (x, y, z) to u = (f<sub>x</sub>x/z + c<sub>x</sub>, f<sub>y</sub>y/z + c<sub>y</sub>). An affine map of a Gaussian is Gaussian: t ~ N(μ, Σ), u = At + b ⇒ u ~ N(Aμ + b, AΣAᵀ). Perspective is not affine, so linearise at the mean:</p>
+<div class="eq">J = ∂u/∂t = [[f<sub>x</sub>/z, 0, −f<sub>x</sub>x/z²], [0, f<sub>y</sub>/z, −f<sub>y</sub>y/z²]], &nbsp; Σ' = J W Σ Wᵀ Jᵀ<small>→ in plain terms: pretend perspective is a linear stretch near the blob's centre; the blob's shadow is then an ellipse you get from two matrix products.</small></div>
+<p>Why not exact: a Gaussian pushed through perspective is no longer Gaussian. Getting it right needs sampling or a nonlinear filter. The error grows with blob size relative to depth and with distance from the image centre; the code clamps x/z, y/z to 1.3× the FOV to keep J sane off-screen. 3DGUT compares the options:</p>
+<figure data-fig="ut"></figure>
+<h3>6.3 The dilation filter</h3>
+<div class="eq">Σ' ← Σ' + 0.3·I<small>→ in plain terms: every splat is blurred to at least about one pixel, so sub-pixel blobs don't flicker between pixel centres.</small></div>
+<p>The blur is fixed in screen space. Zoom in and splats look bloated; zoom out and many sub-pixel splats each inflate to ~1 px, thickening edges. Mip-Splatting (CVPR 2024) replaces it with a 3D smoothing filter bounded by the training views' sampling rate plus a 2D Mip filter.</p>
+<h3>6.4 Evaluating a splat at a pixel</h3>
+<div class="eq">Q = Σ'⁻¹ = (1/det)·[[c, −b], [−b, a]], &nbsp; α<sub>i</sub>(p) = min(0.99, o<sub>i</sub>·exp(−½ dᵀ Q d)), &nbsp; d = μ' − p<small>→ in plain terms: opacity falls off as an elliptical bell; with the "conic" Q precomputed per Gaussian, each pixel pays about six multiply-adds and one exp.</small></div>
+<h3>6.5 The 3σ radius</h3>
+<div class="eq">λ<sub>±</sub> = m ± √(m² − det), &nbsp; m = (a + c)/2, &nbsp; r = ⌈3√λ<sub>+</sub>⌉<small>→ in plain terms: the bigger eigenvalue is the variance along the long axis; three standard deviations of it bound the ellipse in every direction.</small></div>
+<p>At 3σ, e<sup>−4.5</sup> ≈ 0.011, so a fully opaque blob still has α ≈ 0.011 &gt; 1/255 there: the box clips a sliver of visible tail. And the box is square: for a thin diagonal blob most of the box is empty, which inflates duplication (gsplat's AccuTile tests ellipse–tile overlap instead).</p>
+<h3>6.6 Compositing is discretised volume rendering</h3>
+<div class="eq">C = Σ<sub>i</sub> T<sub>i</sub>(1 − e<sup>−σ<sub>i</sub>δ<sub>i</sub></sup>) c<sub>i</sub>, &nbsp; α<sub>i</sub> := 1 − e<sup>−σ<sub>i</sub>δ<sub>i</sub></sup> &nbsp;⇒&nbsp; C = Σ<sub>i</sub> c<sub>i</sub>α<sub>i</sub>T<sub>i</sub>, &nbsp; T<sub>i</sub> = Π<sub>j&lt;i</sub>(1 − α<sub>j</sub>)<small>→ in plain terms: NeRF and 3DGS share one image-formation model; 3DGS just gets each α from a projected Gaussian instead of sampling a network along the ray.</small></div>
+<p>Try it: the colour depends on order. Swap the front two and watch the pixel change. That is popping in one pixel.</p>
+<div class="widget" role="group" aria-label="Front-to-back blending explorer">
+<b>Blend one pixel</b>
+<div class="ctl"><label for="math-a1">red α = <b id="math-v1">0.60</b></label><input type="range" id="math-a1" min="0" max="0.99" step="0.01" value="0.6"></div>
+<div class="ctl"><label for="math-a2">yellow α = <b id="math-v2">0.50</b></label><input type="range" id="math-a2" min="0" max="0.99" step="0.01" value="0.5"></div>
+<div class="ctl"><label for="math-a3">blue α = <b id="math-v3">0.90</b></label><input type="range" id="math-a3" min="0" max="0.99" step="0.01" value="0.9"></div>
+<p style="margin:8px 0"><button class="btn" id="math-swap">Swap red ↔ yellow order</button> <span class="mini" id="math-ord">order: red, yellow, blue</span></p>
+<div style="display:flex;gap:12px;align-items:center">
+<div id="math-sw" style="width:56px;height:56px;border-radius:8px;border:1px solid var(--line);flex:none"></div>
+<div style="flex:1"><div id="math-bar" style="display:flex;height:22px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:var(--code)"></div>
+<p class="mini" id="math-out" style="margin:4px 0 0"></p></div></div>
+</div>
+<script>
+(function(){
+  var col={red:[220,60,50],yellow:[235,190,40],blue:[50,120,220]},css={red:'var(--bad)',yellow:'var(--warn)',blue:'var(--accent2)'};
+  var order=['red','yellow','blue'],ids={red:1,yellow:2,blue:3};
+  function upd(){
+    var T=1,C=[0,0,0],bar=document.getElementById('math-bar'),parts=[];bar.innerHTML='';
+    order.forEach(function(k){var a=+document.getElementById('math-a'+ids[k]).value;document.getElementById('math-v'+ids[k]).textContent=a.toFixed(2);
+      var w=a*T;for(var j=0;j<3;j++)C[j]+=col[k][j]*w;T*=1-a;parts.push(k+' '+(w*100).toFixed(1)+'%');
+      var s=document.createElement('i');s.style.cssText='display:block;height:100%;width:'+(w*100)+'%;background:'+css[k];bar.appendChild(s);});
+    for(var j=0;j<3;j++)C[j]+=255*T;
+    document.getElementById('math-sw').style.background='rgb('+C.map(Math.round).join(',')+')';
+    document.getElementById('math-out').textContent=parts.join(' · ')+' · background '+(T*100).toFixed(2)+'% (T = '+T.toPrecision(2)+')';
+    document.getElementById('math-ord').textContent='order: '+order.join(', ');
+  }
+  [1,2,3].forEach(function(i){document.getElementById('math-a'+i).addEventListener('input',upd)});
+  document.getElementById('math-swap').onclick=function(){var t=order[0];order[0]=order[1];order[1]=t;upd()};
+  upd();
+})();
+</script>
+<h3>6.7 The early-termination error bound</h3>
+<div class="eq">|ΔC| ≤ T<sub>stop</sub>·max c &lt; 10⁻⁴ &nbsp;⇒&nbsp; &lt; 0.0255 of one 8-bit level<small>→ in plain terms: once less than 0.01% of light gets through, nothing behind can change a displayed pixel value.</small></div>
+<div data-guess="stopguess"></div>
+<p>Skipping α &lt; 1/255 is looser: each skipped blob loses up to α·T &lt; 1/255, and many faint blobs can add up. Faint haze renders slightly differently from how its gradients see it.</p>
+<h3>6.8 Gradients through the blend</h3>
+<div class="eq">S<sub>i</sub> = Σ<sub>k&gt;i</sub> c<sub>k</sub>α<sub>k</sub>T<sub>k</sub>, &nbsp; ∂C/∂α<sub>i</sub> = c<sub>i</sub>T<sub>i</sub> − S<sub>i</sub>/(1 − α<sub>i</sub>)<small>→ in plain terms: making Gaussian i more opaque adds its own colour and dims everything behind it by the same factor.</small></div>
+<p>Every T<sub>k</sub> with k &gt; i contains the factor (1 − α<sub>i</sub>), which gives the second term. The backward kernel accumulates S<sub>i</sub> back to front and recovers T<sub>i</sub> = T<sub>i+1</sub>/(1 − α<sub>i</sub>). Hence the 0.99 clamp.</p>
+<h3>6.9 What the sort costs</h3>
+<div class="eq">P = Σ<sub>i</sub> tiles(i) ≈ N · E[(⌈2r<sub>i</sub>/16⌉ + 1)²], &nbsp; cost ≈ O(P · k/b)<small>→ in plain terms: the sort pays for every copy, and a copy count grows with the square of a blob's on-screen radius.</small></div>
+<p>k is the key width in bits, b the bits per radix pass. At 1080p, 120 × 68 = 8160 tiles → 13 tile bits + 32 depth bits = 45 bits, about 6 passes at 8 bits (CUB picks its own digit width; approximate).</p>

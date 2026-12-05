@@ -1,0 +1,109 @@
+<style>
+#mech-svg .t{fill:var(--ink);font:13px system-ui,sans-serif}
+#mech-svg .m{fill:var(--ink);font:600 12px ui-monospace,monospace}
+#mech-svg .mu{fill:var(--mute);font:11px ui-monospace,monospace}
+#mech-svg [data-s]{transition:opacity .25s}
+#mech-svg .off{opacity:0}
+</style>
+<p>The reference CUDA rasterizer (<a href="https://github.com/graphdeco-inria/diff-gaussian-rasterization" target="_blank" rel="noopener">diff-gaussian-rasterization</a>) runs five kernels per frame. Follow one Gaussian, G7, on a 256×256 image with 16×16 tiles (a 16 × 16 grid of tiles), then one pixel.</p>
+<div class="widget" role="group" aria-label="Tile rasterizer step-through">
+<svg id="mech-svg" viewBox="0 0 650 300" role="img" aria-label="One Gaussian projected, binned into tiles, sorted, and blended at one pixel"></svg>
+<div class="stepbar">
+  <button class="btn" id="mech-prev" aria-label="Previous step">← Back</button>
+  <button class="btn" id="mech-next" aria-label="Next step">Next →</button>
+  <span class="mini" id="mech-n" aria-live="polite"></span>
+  <div class="info" id="mech-info" aria-live="polite"></div>
+</div>
+</div>
+<h3>1 · Preprocess (one thread per Gaussian)</h3>
+<pre><code>p_view = W·μ              → z = 2.0 (&gt; 0.2 near plane, keep)
+Σ  = R S Sᵀ Rᵀ            (3×3, PSD by construction)
+Σ' = J W Σ Wᵀ Jᵀ + 0.3·I  → a = 60.3, b = 12.0, c = 20.3  (px²)
+det = a·c − b² = 1080.1;  conic = (c, −b, a)/det = (0.0188, −0.0111, 0.0558)
+λmax = m + √(m² − det) = 40.3 + √(1624 − 1080) = 63.6  →  radius = ⌈3·√63.6⌉ = 24 px
+centre (40, 20) → tiles x ∈ [1, 4), y ∈ [0, 3)  → 9 tiles
+colour = SH(view direction) → red</code></pre>
+<h3>2 · Duplicate with keys</h3>
+<p>An inclusive prefix sum over each Gaussian's <code>tiles_touched</code> gives it a write offset, so threads write their pairs without atomics.</p>
+<figure data-fig="keys"></figure>
+<h3>3 · Sort, 4 · ranges</h3>
+<p><code>cub::DeviceRadixSort::SortPairs</code> sorts only bits 0 … 32 + ⌈log₂ #tiles⌉ (here 40 bits). Then one thread per sorted pair writes <code>ranges[tile] = [start, end)</code> wherever the tile id changes.</p>
+<h3>5 · Blend (one 16×16 block per tile, one thread per pixel)</h3>
+<pre><code>for each batch of 256 Gaussians in ranges[tile]:
+    thread t loads Gaussian t (id, xy, conic, opacity) into shared memory; sync
+    for g in batch:
+        d = xy[g] − pixel
+        power = −½(a·dx² + c·dy²) − b·dx·dy
+        if power &gt; 0: continue
+        α = min(0.99, opacity[g]·exp(power))
+        if α &lt; 1/255: continue                 # invisible here
+        if T·(1−α) &lt; 1e−4: done = true; break   # pixel saturated
+        C += colour[g]·α·T;  T *= 1−α
+    if __syncthreads_count(done) == 256: break # whole tile finished
+out = C + T·background</code></pre>
+<p>Pixel (40, 20) sits in tile (2, 1), id 18. Its slice, in sorted order:</p>
+<table>
+<tr><th>Gaussian</th><th>depth</th><th>α at pixel</th><th>adds</th><th>T after</th></tr>
+<tr><td>G7 red</td><td>2.0</td><td>0.60</td><td>0.60 red</td><td>0.40</td></tr>
+<tr><td>G3 yellow</td><td>5.0</td><td>0.50</td><td>0.20 yellow</td><td>0.20</td></tr>
+<tr><td>G9 blue</td><td>9.0</td><td>0.90</td><td>0.18 blue</td><td>0.02</td></tr>
+<tr><td>G12 grey</td><td>11</td><td>0.99</td><td>0.0198 grey</td><td>0.0002</td></tr>
+<tr><td>G15 green</td><td>14</td><td>0.80</td><td colspan="2">0.0002·0.2 = 4·10⁻⁵ &lt; 10⁻⁴ → stop, not blended</td></tr>
+</table>
+<p>The thread stores <code>final_T = 0.0002</code> and <code>n_contrib = 4</code>, then idles until its tile finishes.</p>
+<h3>Backward</h3>
+<p>The backward kernel walks the same slice <b>back to front</b> from <code>n_contrib</code>, recomputes each α and recovers the earlier transmittance as T<sub>i</sub> = T<sub>i+1</sub>/(1−α<sub>i</sub>). Nothing per pixel beyond <code>final_T</code> and <code>n_contrib</code> is stored. The 0.99 clamp keeps that division safe.</p>
+<p>Taming 3DGS measured where training time goes in the original code: the backward pass and optimizer step dominate, not the forward rasterizer.</p>
+<figure data-fig="taming"></figure>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg',svg=document.getElementById('mech-svg');
+  function el(n,a,t){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;svg.appendChild(e);return e}
+  var S=2.5,OX=20,OY=30; // 1 image px = 2.5 svg units; show tiles x 0..5, y 0..3
+  for(var ty=0;ty<4;ty++)for(var tx=0;tx<6;tx++){
+    el('rect',{x:OX+tx*40,y:OY+ty*40,width:40,height:40,'class':'f-panel s-line','stroke-width':1});
+    el('text',{x:OX+tx*40+3,y:OY+ty*40+12,'class':'mu'},'t'+(ty*16+tx));
+  }
+  var cx=OX+40*S,cy=OY+20*S;
+  var hl=[];for(ty=0;ty<3;ty++)for(tx=1;tx<4;tx++)hl.push(el('rect',{x:OX+tx*40+1,y:OY+ty*40+1,width:38,height:38,'class':'f-none s-bad','stroke-width':2.5,'data-s':'1-3'}));
+  el('rect',{x:cx-24*S,y:Math.max(OY,cy-24*S),width:48*S,height:cy+24*S-Math.max(OY,cy-24*S),'class':'f-none s-mute','stroke-dasharray':'4 3','data-s':'0-1'});
+  el('ellipse',{cx:cx,cy:cy,rx:23.9*S,ry:12.4*S,transform:'rotate(15.4 '+cx+' '+cy+')','class':'f-bad',opacity:.45});
+  el('ellipse',{cx:cx+30,cy:cy+25,rx:40,ry:30,'class':'f-warn',opacity:.4,'data-s':'4-9'});
+  el('ellipse',{cx:cx+10,cy:cy+40,rx:60,ry:16,transform:'rotate(-30 '+(cx+10)+' '+(cy+40)+')','class':'f-acc2',opacity:.4,'data-s':'4-9'});
+  el('circle',{cx:cx,cy:cy,r:4,'class':'f-ink'});
+  el('rect',{x:OX+2*40+1,y:OY+40+1,width:38,height:38,'class':'f-none s-acc','stroke-width':3,'data-s':'4-9'});
+  el('text',{x:OX,y:OY+176,'class':'t','data-s':'0-1'},'r = ⌈3·√63.6⌉ = 24 px, square box');
+  el('text',{x:OX,y:OY+176,'class':'t','data-s':'1-4'},'9 tiles touched: x 1–3, y 0–2');
+  el('text',{x:OX,y:OY+176,'class':'t','data-s':'4-9'},'pixel (40,20) in tile 18');
+  // right panel: keys
+  var keys=['t1  | 0x40000000 → 7','t2  | 0x40000000 → 7','t3  | 0x40000000 → 7','t17 | 0x40000000 → 7','t18 | 0x40000000 → 7','t19 | 0x40000000 → 7','t33, t34, t35 …'];
+  keys.forEach(function(k,i){el('text',{x:300,y:44+i*20,'class':'m','data-s':'2-3'},k)});
+  var sorted=['t17 | …','t18 | 2.0  G7 red','t18 | 5.0  G3 yellow','t18 | 9.0  G9 blue','t18 | 11   G12 grey','t18 | 14   G15 green','t19 | …'];
+  sorted.forEach(function(k,i){el('text',{x:300,y:44+i*20,'class':'m','data-s':'3-9'},k)});
+  el('text',{x:300,y:194,'class':'t','data-s':'3-4'},'ranges[18] = [start, end)');
+  el('rect',{x:294,y:130,width:200,height:18,'class':'f-bg',opacity:.75,'data-s':'8-9'});
+  // T bar
+  el('rect',{x:300,y:220,width:330,height:26,rx:4,'class':'f-code s-line','data-s':'4-9'});
+  var segs=[[.6,'f-bad'],[.2,'f-warn'],[.18,'f-acc2'],[.0198,'f-mute']],x=300;
+  segs.forEach(function(s,i){el('rect',{x:x,y:220,width:s[0]*330,height:26,'class':s[1],'data-s':(5+i)+'-9'});x+=s[0]*330});
+  var Ts=['T = 1','T = 0.40','T = 0.20','T = 0.02','T = 0.0002','T·(1−0.8) < 10⁻⁴ → stop'];
+  Ts.forEach(function(t,i){el('text',{x:300,y:270,'class':'m','data-s':(4+i)+'-'+(5+i)},t)});
+  var info=[
+    '<b>Preprocess.</b> Project G7: 2×2 covariance a = 60.3, b = 12, c = 20.3 px². Largest eigenvalue 63.6, so the 3σ radius is ⌈3·7.97⌉ = 24 px. Box clipped at the top edge.',
+    '<b>Tile rect.</b> (40 ± 24)/16 → x tiles 1, 2, 3; y from 0 to (20 + 24 + 15)/16 = 3 (exclusive) → rows 0, 1, 2. 9 tiles.',
+    '<b>Duplicate.</b> 9 key/value pairs. High 32 bits: tile id (ty·16 + tx). Low 32 bits: the float bits of z = 2.0, 0x40000000. Value: Gaussian index 7.',
+    '<b>Sort + ranges.</b> One radix sort over every pair from every Gaussian. Tile 18\'s run is now contiguous and near-to-far. A scan records [start, end) per tile.',
+    '<b>Blend, pixel (40, 20).</b> Tile 18\'s 256 threads load the slice in batches through shared memory. T starts at 1.',
+    '<b>G7 red, α = 0.60.</b> Adds 0.60 × 1 red. T = 0.40.',
+    '<b>G3 yellow, α = 0.50.</b> Adds 0.50 × 0.40 = 0.20 yellow. T = 0.20.',
+    '<b>G9 blue, α = 0.90.</b> Adds 0.18 blue. T = 0.02.',
+    '<b>G12 grey, α = 0.99</b> (clamped) adds 0.0198, T = 0.0002. <b>G15</b> would leave 4·10⁻⁵ &lt; 10⁻⁴: the pixel stops; G15 is not blended. Stored: final_T, n_contrib = 4.'
+  ];
+  var i=0,n=info.length,parts=svg.querySelectorAll('[data-s]');
+  function show(){parts.forEach(function(p){var r=p.getAttribute('data-s').split('-');p.classList.toggle('off',!(i>=+r[0]&&i<+r[1]))});
+    document.getElementById('mech-info').innerHTML=info[i];document.getElementById('mech-n').textContent='step '+(i+1)+' / '+n;}
+  document.getElementById('mech-prev').onclick=function(){i=Math.max(0,i-1);show()};
+  document.getElementById('mech-next').onclick=function(){i=Math.min(n-1,i+1);show()};
+  show();
+})();
+</script>

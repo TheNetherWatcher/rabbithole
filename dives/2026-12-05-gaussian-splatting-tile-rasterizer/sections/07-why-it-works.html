@@ -1,0 +1,15 @@
+<p><b>Core insight: make the sort coarse and global, and the blending fine and local.</b> One radix sort over (tile, depth) keys replaces millions of per-pixel sorts and hands every tile a contiguous, depth-ordered list that one thread block streams through shared memory. The forward pass needs no atomics and no per-pixel lists.</p>
+<h3>Remove each piece</h3>
+<table>
+<tr><th>Remove</th><th>What breaks</th></tr>
+<tr><td>Tiles (one global depth sort)</td><td>Every pixel walks every Gaussian: thousands of times more work.</td></tr>
+<tr><td>Duplication (one tile per Gaussian)</td><td>Gaussians vanish from neighbouring tiles: seams at tile edges.</td></tr>
+<tr><td>Depth bits in the key</td><td>Blend order arbitrary: wrong, nondeterministic images.</td></tr>
+<tr><td>Early termination</td><td>Pixels behind opaque surfaces keep walking their lists.</td></tr>
+<tr><td>α clamp at 0.99</td><td>Backward division by 1 − α explodes.</td></tr>
+<tr><td>Unlimited contributors in backward</td><td>Paper Fig. 9: capping gradients at 10 Gaussians collapses quality.</td></tr>
+<tr><td>Anisotropy</td><td>Fine structures blur (paper Fig. 10).</td></tr>
+<tr><td>Densification</td><td>SfM points under-cover thin structures and big blobs smear detail.</td></tr>
+</table>
+<p>The last row is what training does to fix coverage: clone a small Gaussian where geometry is missing, split a big one that covers too much.</p>
+<figure data-fig="densify"></figure>

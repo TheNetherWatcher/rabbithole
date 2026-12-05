@@ -1,0 +1,17 @@
+<h3>Popping</h3>
+<p>The sort key is the centre's view depth. A small rotation can swap which of two overlapping Gaussians has the nearer centre, and every pixel in the overlap flips blend order in one frame. On the right, sorting along each ray avoids it.</p>
+<figure data-fig="pop"></figure>
+<h3>Zoom and aliasing</h3>
+<p>The fixed 0.3 px² dilation and no 3D frequency limit mean bloat when zooming in and thickened, brighter edges when zooming out. Mip-Splatting's 3D + 2D filters target this.</p>
+<h3>Distorted cameras</h3>
+<p>The affine projection is exact only at the centre. Fisheye lenses and rolling shutters (each image row at a different pose) break it; 3DGUT swaps EWA for the unscented transform.</p>
+<h3>Near-camera giants and load imbalance</h3>
+<p>A big Gaussian near the camera covers hundreds of tiles: it inflates the sort and is loaded by every block. The near-plane cull at z ≤ 0.2 makes it vanish abruptly. Dense tiles hold thousands of pairs while sky tiles hold none, and one tile can set the frame time.</p>
+<h3>Memory</h3>
+<div class="pull"><b>734 MB</b><span>average 3DGS scene on Mip-NeRF360 (paper Table 1): ~3 M Gaussians × 236 bytes.</span></div>
+<div data-guess="shbytes"></div>
+<h3>Floaters</h3>
+<p>Gradient-triggered densification spawns semi-transparent blobs in empty space that explain one training view; they get little net gradient and survive. StableGS blames vanishing gradients; 3DGS-MCMC and Taming 3DGS replace the heuristic.</p>
+<h3>Licence</h3>
+<p>The reference rasterizer is research-only. Products use gsplat (Apache-2.0) or their own code.</p>
+<div class="callout mis"><b>Misconceptions.</b> "3DGS sorts per pixel": no, per tile, by centre depth. "1/255 is the stop threshold": no, it skips one Gaussian; stopping is T &lt; 10⁻⁴. "Early exit is per tile": per pixel, plus a tile-wide exit once all 256 are done. "The radius is the ellipse": it's a square box around the long axis.</div>

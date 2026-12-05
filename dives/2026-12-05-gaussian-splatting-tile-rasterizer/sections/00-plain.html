@@ -1,0 +1,11 @@
+<p class="dropcap">Imagine rebuilding a photo of a garden from a few million translucent coloured stickers, each a soft, stretched blob. To see the garden from a new angle, you lay the stickers on a window pane in order: the closest go on top. Where a pixel is already fully covered by close stickers, you don't bother with the ones behind.</p>
+<p>Doing that for a full-HD window more than 100 times a second is the hard part. 3D Gaussian Splatting cuts the window into small 16×16-pixel squares and gives each square its own team of painters. Every sticker is listed in each square it overlaps; one giant sort puts every square's list in near-to-far order at once; then each team paints its square front to back and stops when the square is opaque.</p>
+<h3>Everyday example</h3>
+<p>One pixel of a leaf. Three stickers overlap it: red, 2 m away, 60% opaque; yellow, 5 m away, 50%; blue, 9 m away, 90%. Paint nearest first.</p>
+<ul>
+<li>Red takes 60% of the pixel. 40% of the light still gets through.</li>
+<li>Yellow takes half of what's left: 20%. 20% still gets through.</li>
+<li>Blue takes 90% of that: 18%. 2% gets through.</li>
+</ul>
+<p>The pixel is 60% red, 20% yellow, 18% blue, 2% background. A fourth, 99%-opaque sticker would leave 0.02%, and everything behind it is skipped: it could not change the colour you see.</p>
+<p><b>Now the same thing, technically.</b></p>

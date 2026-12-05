@@ -1,0 +1,9 @@
+<ul>
+<li><b>Exact order at raster cost.</b> Per-pixel correctness needs per-pixel sorting (StopThePop) or ray tracing (3DGRT); sort-free methods add noise or change the image model. Nothing is both exact and as cheap as one global sort. Why it's hard: any exact method must, per pixel, know the order of all fragments it blends, which is a sort.</li>
+<li><b>Anti-aliasing and LOD together.</b> Mip-Splatting fixes sampling-rate artifacts; Hierarchical 3DGS and LODGE fix scale. Switching levels without popping, while keeping filters consistent, is open.</li>
+<li><b>Densification theory.</b> Clone/split/prune thresholds are heuristics. MCMC and budgets help, but floaters remain and nothing guarantees convergence. StableGS and Metropolis–Hastings densification (2025) are preprints with self-reported results.</li>
+<li><b>Compression standard.</b> SPZ, SOG, HAC++ and glTF compression extensions coexist; rate–distortion numbers aren't comparable across viewers.</li>
+<li><b>Measuring popping.</b> Papers use FLIP between consecutive frames; there's no agreed temporal-stability benchmark.</li>
+<li><b>Load balance.</b> Dense tiles set frame time; Gaussian-parallel backward (Taming) helps training more than rendering.</li>
+<li><b>Geometry and relighting.</b> 3D Gaussians give inconsistent depth across views; 2DGS trades some appearance for geometry. Relighting and editing remain mostly mesh territory.</li>
+</ul>

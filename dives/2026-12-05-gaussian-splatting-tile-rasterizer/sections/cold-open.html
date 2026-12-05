@@ -1,0 +1,21 @@
+<style>
+.cold-viz{margin:18px 0 0;font:13px system-ui,sans-serif;color:var(--mute)}
+.js .cold-viz{display:none}
+.js .guess.done ~ .cold-viz{display:block}
+.cv-row{margin:0 0 14px}
+.cv-row b{color:var(--ink)}
+.cv-track{position:relative;height:22px;border-radius:6px;background:var(--code);border:1px solid var(--line);overflow:hidden;margin:6px 0 2px}
+.cv-track i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--c);animation:cv-grow 1.4s var(--ease) forwards;animation-delay:var(--o,0s)}
+@keyframes cv-grow{to{width:var(--w)}}
+@media (prefers-reduced-motion:reduce){.cv-track i{animation:none;width:var(--w)}}
+</style>
+<p class="cold-line">In 2022 the best-looking way to turn photos into an explorable 3D scene drew one frame every 17 seconds.</p>
+<p class="cold-line sm">Then a 2023 paper swapped the neural network for millions of see-through coloured blobs, a <em>tile rasterizer</em> and one giant sort, at the same image quality.</p>
+<div data-guess="cold"></div>
+<div class="cold-viz" aria-hidden="true">
+  <div class="cv-row"><b>Mip-NeRF360: 0.06 frames per second.</b>
+    <div class="cv-track"><i style="--c:var(--bad);--w:.3%"></i></div></div>
+  <div class="cv-row"><b>3D Gaussian Splatting: 134 frames per second</b>, same scenes, A6000 GPU.
+    <div class="cv-track"><i style="--c:var(--ok);--w:100%;--o:.4s"></i></div></div>
+  <div class="cv-row">More than 2000× faster. The price: about 734 MB per scene instead of 8.6 MB.</div>
+</div>

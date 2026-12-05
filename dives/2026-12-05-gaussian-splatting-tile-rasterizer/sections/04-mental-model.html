@@ -1,0 +1,10 @@
+<p><b>A print shop with 16×16 work stations.</b> Each Gaussian is a transparency sheet. A dispatcher photocopies each sheet once for every station whose patch of wall it overlaps, stamps each copy "station, distance", and drops all copies into one giant sorting machine. Out comes one long list grouped by station and, inside each station, ordered near to far. Each station takes its slice; its 256 workers (one per pixel) paint sheets in order, each stopping when its pixel is opaque. The station closes when all 256 are done.</p>
+<h3>Where the analogy breaks</h3>
+<ul>
+<li>A sheet has <b>one</b> distance stamp, its centre. A big tilted sheet is nearer at one edge than the other, so per pixel the true order can differ from the stamped one.</li>
+<li>Workers are not independent: all 256 wait at each batch barrier, so one slow pixel holds the station.</li>
+<li>"Covered" means transmittance below 10⁻⁴, never exactly zero; every sheet is a soft Gaussian.</li>
+<li>Copies cost: one sheet near the camera may overlap hundreds of stations, and the sorter pays for each copy.</li>
+</ul>
+<p>Anisotropy is the point of the sheets: the paper trains with Gaussians forced round and with them free to stretch. Round ones blur thin leaves, spokes and reflections.</p>
+<figure data-fig="aniso"></figure>

@@ -1,0 +1,10 @@
+<div class="pull"><b>0.06 FPS</b><span>Mip-NeRF360, the best-quality method of 2022, rendering its own benchmark scenes.</span></div>
+<p>Ray-marched radiance fields query a network at hundreds of samples per ray. 2 million pixels × ~200 samples = ~400 million queries per frame. Hash grids (Instant-NGP) cut that to ~9 FPS at lower quality.</p>
+<p>Classic point splatting was fast but needs a correct front-to-back order per pixel. Sorting per pixel costs O(P log P) for every pixel; one global depth sort ignores that each Gaussian touches only a few pixels. And training needs gradients for <i>every</i> Gaussian that touched a pixel: earlier differentiable point renderers capped the contributors, and 3DGS's own ablation (Fig. 9) shows that limiting gradients to 10 Gaussians wrecks quality.</p>
+<h3>Constraints that forced the design</h3>
+<ul>
+<li><b>1–5 million</b> overlapping semi-transparent primitives per scene.</li>
+<li><b>Real time</b>: ≥ 30 FPS at 1080p, so ~33 ms for project + sort + blend.</li>
+<li><b>Differentiable</b>, with no cap on contributors per pixel.</li>
+<li><b>GPU-shaped</b>: no per-pixel dynamic lists and no global atomics in the forward pass.</li>
+</ul>

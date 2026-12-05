@@ -1,0 +1,14 @@
+<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="64-bit sort key: tile id in high bits, float depth bits in low bits">
+<style>.kl{font:14px system-ui,sans-serif}.km{font:700 13px ui-monospace,monospace}</style>
+<text x="20" y="28" class="kl t-ink" style="font-weight:700">One sort key per (Gaussian, tile) pair</text>
+<rect x="20" y="50" width="340" height="56" rx="6" class="f-acc2" opacity=".25"/><rect x="20" y="50" width="340" height="56" rx="6" class="f-none s-acc2" stroke-width="2"/>
+<rect x="360" y="50" width="380" height="56" rx="6" class="f-warn" opacity=".25"/><rect x="360" y="50" width="380" height="56" rx="6" class="f-none s-warn" stroke-width="2"/>
+<text x="34" y="74" class="km t-ink">bits 63…32: tile id = ty·tiles_x + tx</text>
+<text x="34" y="96" class="km t-mute">only ⌈log₂ #tiles⌉ of them non-zero</text>
+<text x="374" y="74" class="km t-ink">bits 31…0: IEEE-754 bits of view z</text>
+<text x="374" y="96" class="km t-mute">z &gt; 0.2, so float order = uint order</text>
+<text x="20" y="140" class="kl t-ink">G7 (z = 2.0) in tile 1:</text><text x="200" y="140" class="km t-ink">0x00000001_40000000 → value 7</text>
+<text x="20" y="164" class="kl t-ink">G3 (z = 5.0) in tile 1:</text><text x="200" y="164" class="km t-ink">0x00000001_40A00000 → value 3</text>
+<text x="20" y="188" class="kl t-ink">G7 (z = 2.0) in tile 2:</text><text x="200" y="188" class="km t-ink">0x00000002_40000000 → value 7</text>
+<text x="20" y="216" class="kl t-mute">Radix sort over bits 0 … 32+⌈log₂ #tiles⌉ → grouped by tile, near-to-far inside each tile.</text>
+</svg>

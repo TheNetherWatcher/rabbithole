@@ -1,0 +1,27 @@
+<h3>What it is</h3>
+<p>3DGS represents a scene as 1–5 million anisotropic 3D Gaussians, each with a position, a covariance (scale + rotation), an opacity and view-dependent colour (spherical harmonics up to degree 3). A differentiable tile rasterizer draws them: project each Gaussian to a 2D ellipse, duplicate it into every 16×16 tile it covers, radix-sort all copies by (tile, depth) once per frame, then alpha-blend front to back per pixel with early termination. Because the rasterizer is differentiable, the same pipeline trains the Gaussians from photos by gradient descent.</p>
+<p>The paper's overview: SfM points become Gaussians, which are projected, rasterized and compared with the photo; gradients (blue) flow back through the tile rasterizer, and adaptive density control adds or removes Gaussians.</p>
+<figure data-fig="pipeline"></figure>
+<h3>Why it exists</h3>
+<p>Before 2023 you chose quality or speed. Mip-NeRF360 had the best quality but trained about 48 hours and rendered at 0.06 FPS. Instant-NGP trained in minutes but rendered at ~9 FPS with lower quality. 3DGS reached PSNR 27.21 / SSIM 0.815 on Mip-NeRF360 scenes (better SSIM and LPIPS than Mip-NeRF360) at <b>134 FPS</b> after ~41 minutes on an A6000 (paper Table 1). The price: <b>734 MB</b> per scene vs 8.6 MB.</p>
+<h3>Where it's used</h3>
+<div class="grid">
+<div class="gc"><b>Reference CUDA rasterizer</b>graphdeco-inria <code>diff-gaussian-rasterization</code>, forked by most papers. Research-only licence.</div>
+<div class="gc"><b>gsplat (Nerfstudio)</b>Apache-2.0 reimplementation with pluggable densification; backs Splatfacto.</div>
+<div class="gc"><b>Web viewers</b>antimatter15/splat (MIT, WebGL): CPU sort in a worker at ~4/s, drawing at 60 FPS, no SH. PlayCanvas ships splats with its SOG format.</div>
+<div class="gc"><b>SPZ (Niantic)</b>MIT-licensed format, ~10× smaller than PLY; used by Scaniverse.</div>
+<div class="gc"><b>glTF</b><code>KHR_gaussian_splatting</code>: release candidate Feb 2026, repo now marked ratified.</div>
+<div class="gc"><b>Geospatial</b>Esri ArcGIS Maps SDK splat layers; Cesium co-authored the glTF extension.</div>
+<div class="gc"><b>Capture apps</b>Polycam, Scaniverse. Which library each uses is not verified.</div>
+</div>
+<h3>How it's used</h3>
+<pre><code>python train.py -s data/garden -m out/garden --eval   # 30k iters, SH degree 3
+python render.py -m out/garden &amp;&amp; python metrics.py -m out/garden</code></pre>
+<p>Defaults that matter: <code>--iterations 30000</code>, <code>sh_degree 3</code>, densify every 100 iterations from 500 to 15 000 with <code>densify_grad_threshold 0.0002</code>, opacity reset every 3000, loss 0.8·L1 + 0.2·(1−SSIM). Output: a PLY with 62 floats per Gaussian (248 B; 236 B without the unused normals). In gsplat, rendering is one call, <code>gsplat.rasterization(means, quats, scales, opacities, colors, viewmats, Ks, width, height)</code>, and the tile machinery is hidden.</p>
+<h3>When to use it, when not</h3>
+<div class="two">
+<div class="use"><b>Use</b><br>Static, photo-captured scenes viewed interactively (real estate, heritage, digital twins, XR) where photorealism beats editability.</div>
+<div class="skip"><b>Don't</b><br>Need collisions, rigging, relighting or hand edits → mesh. Small downloads on weak devices → compressed variant or mesh. Strong lens distortion → 3DGUT / 3DGRT. Warning signs: 500 MB files, popping on rotation, floaters.</div>
+</div>
+<h3>Who should care</h3>
+<p>GPU/graphics engineers (sort and blend are the frame budget), ML engineers training scenes (backward pass, densification), XR and web teams (viewer sort strategy, file size), mapping teams (streaming, LOD).</p>
